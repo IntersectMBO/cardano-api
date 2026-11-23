@@ -242,6 +242,8 @@ module Cardano.Api.Experimental.Tx
   , makeSignedSubTx
   , getUnsignedSubTxId
   , getSignedSubTxId
+  , getSubTxInputs
+  , getSubTxCertificates
   , AsType (AsUnsignedSubTx, AsSignedSubTx)
 
     -- * Viewing a decoded transaction
