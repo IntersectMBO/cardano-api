@@ -392,7 +392,7 @@ viewBody era tx topTxOnly =
               DijkstraEra -> toList (body ^. L.guardsTxBodyL)
           , bvRequiredTopLevelGuards = case era of
               ConwayEra -> mempty
-              DijkstraEra -> body ^. L.requiredTopLevelGuardsL
+              DijkstraEra -> body ^. L.requiredTopLevelGuardsTxBodyL
           , bvDirectDeposits = case era of
               ConwayEra -> L.DirectDeposits mempty
               DijkstraEra -> body ^. L.directDepositsTxBodyL
