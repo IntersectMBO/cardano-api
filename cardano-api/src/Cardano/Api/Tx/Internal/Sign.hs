@@ -107,6 +107,7 @@ import Cardano.Ledger.Binary qualified as CBOR
 import Cardano.Ledger.Binary.Plain qualified as Plain
 import Cardano.Ledger.Core qualified as Ledger
 import Cardano.Ledger.Keys qualified as Shelley
+import Cardano.Ledger.MempoolTx.Internal (MempoolTx (UnsafeMkMempoolTx), unwrapMempoolTx)
 
 import Data.ByteString (ByteString)
 import Data.ByteString qualified as BS
@@ -230,19 +231,19 @@ instance IsShelleyBasedEra era => SerialiseAsCBOR (Tx era) where
 -- same, but they can be handled generally with one overloaded implementation.
 serialiseShelleyBasedTx
   :: forall ledgerera
-   . L.EraTx ledgerera
+   . (L.EraTx ledgerera, CBOR.EncCBOR (MempoolTx ledgerera))
   => L.Tx L.TopTx ledgerera
   -> ByteString
-serialiseShelleyBasedTx = Plain.serialize'
+serialiseShelleyBasedTx = Plain.serialize' . UnsafeMkMempoolTx
 
 deserialiseShelleyBasedTx
   :: forall ledgerera tx'
-   . L.EraTx ledgerera
+   . (L.EraTx ledgerera, CBOR.DecCBOR (CBOR.Annotator (MempoolTx ledgerera)))
   => (L.Tx L.TopTx ledgerera -> tx')
   -> ByteString
   -> Either CBOR.DecoderError tx'
 deserialiseShelleyBasedTx mkTx bs =
-  mkTx
+  mkTx . unwrapMempoolTx
     <$> CBOR.decodeFullAnnotator
       (L.eraProtVerHigh @ledgerera)
       "Shelley Tx"
