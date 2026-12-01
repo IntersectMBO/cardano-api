@@ -9,6 +9,7 @@ module Cardano.Api.Key.Internal.Leios
   )
 where
 
+import Cardano.Crypto.DSIGN.BLS12381 qualified as Crypto
 import Cardano.Crypto.DSIGN.Class qualified as Crypto
 import Cardano.Keys.Leios
 import Cardano.Ledger.State qualified as Ledger
@@ -25,5 +26,5 @@ toLedgerBlsKey :: SigningKey BlsKey -> Ledger.BlsKey
 toLedgerBlsKey (BlsSigningKey sk) =
   Ledger.BlsKey
     { Ledger.blsPubKey = Crypto.deriveVerKeyDSIGN sk
-    , Ledger.blsPossessionProof = Crypto.createPossessionProofDSIGN sk
+    , Ledger.blsPossessionProof = Crypto.createPossessionProofDSIGN Crypto.minSigPoPDST sk
     }
