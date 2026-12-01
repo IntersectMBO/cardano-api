@@ -1,5 +1,52 @@
 # Changelog for cardano-api
 
+## 11.13.0.0 -- 2026-12-01
+
+- `parseWord64` is removed from `Cardano.Api.Parser.Text`. It parsed a non-negative decimal as an `Integer` and failed above `maxBound :: Word64`. Use `toInteger <$> parseIntegral @Word64` instead, which accepts the same values. The new `parseIntegral` parses a decimal with an optional leading `-` into any bounded integral type and fails with an error naming the type's bounds when the value is out of range, for example `parseIntegral @Word` rejects `-1` and `parseIntegral @Int8` accepts `-128`.
+  (breaking)
+  [PR 1429](https://github.com/intersectmbo/cardano-api/pull/1429)
+
+- `parseTxIx` now rejects a transaction input index above 65535 with an error instead of silently wrapping it to a different index (for example `#18446744073709551621` became index 5). This also applies to the `TxIn` text form used by `--tx-in`-style arguments, `FromJSON TxIn` and `FromJSONKey TxIn`.
+  (bugfix)
+  [PR 1429](https://github.com/intersectmbo/cardano-api/pull/1429)
+
+- `TxIx` is now the ledger's `TxIx`, a newtype over `Word16`, re-exported from `Cardano.Api` in place of the old newtype over `Word`. Code that built a `TxIx` from a `Word` or other wider integer must now supply a `Word16`, converting with a bounds check, and `unTxIx` now reads the index back as a `Word16`. `FromJSON TxIx` now rejects values above 65535. `Show TxIn` now prints the index as `TxIx {unTxIx = n}`. `genTxIndex` in the public `cardano-api:gen` sublibrary now produces the ledger `TxIx`. `guardShelleyTxInsOverflow` and the `TxBodyInIxOverflow` error are removed, because a transaction input index can no longer exceed the ledger's limit of 65535, while `validateTxIns` still checks that the transaction has inputs (both removed names were public through `Cardano.Api`).
+  (breaking)
+  [PR 1429](https://github.com/intersectmbo/cardano-api/pull/1429)
+
+- Add a read-only view of decoded transactions to the experimental API. `viewSignedTx`, `viewUnsignedTx`, `viewSignedSubTx` and `viewUnsignedSubTx` return a `TxView`: the body fields, split by transaction level like `BodyContent`, and the witness set, kept separate, using cardano-api types.
+  Each redeemer gives the purpose and index of its pointer, and the item it witnesses as an `AnyWitnessable`, a new wrapper for a `Witnessable` of any item kind. A Plutus script whose bytes do not deserialise is kept as bytes, in an `UndecodedPlutusScript`.
+  (feature)
+  [PR 1427](https://github.com/intersectmbo/cardano-api/pull/1427)
+
+- Experimental transaction balancing now rejects missing collateral inputs when the top-level transaction or a Dijkstra sub-transaction runs Plutus scripts. Handle the new MissingCollateralInputs constructor of the shared CollateralError type in exhaustive matches; it reports top-level Plutus witness indices and sub-transaction witness indices grouped by transaction ID. Only the experimental balancing API produces this error; the old balancing API does not run the new check. Transactions without Plutus scripts continue to balance without collateral.
+  (bugfix, breaking)
+  [PR 1426](https://github.com/intersectmbo/cardano-api/pull/1426)
+
+- The `*WithOwnerPermissions` writers can write to `/dev/stdout`, pipes and devices again; on POSIX, a path that is not a regular file, such as a symbolic link, is written in place, keeping its owner and permissions, instead of being replaced (use the target's own path to keep the atomic replacement). The file writers in `Cardano.Api.IO` write to standard output when the path is `-` (use `./-` for a file named `-`).
+  (breaking, bugfix, feature)
+  [PR 1414](https://github.com/intersectmbo/cardano-api/pull/1414)
+
+- The `*WithOwnerPermissions` writers and `writeSecrets` no longer leave a temporary file behind when a write fails, for example on a full disk.
+  (bugfix)
+  [PR 1414](https://github.com/intersectmbo/cardano-api/pull/1414)
+
+- On POSIX, the `*WithOwnerPermissions` writers and `writeSecrets` no longer report an error when the file was written and only the final sync of its directory failed.
+  (bugfix)
+  [PR 1414](https://github.com/intersectmbo/cardano-api/pull/1414)
+
+- On POSIX, the `*WithOwnerPermissions` writers and `writeSecrets` write in place, keeping the owner and permissions, to a file they cannot replace, such as a file in a read-only directory or a file mounted on its own into a container, instead of failing.
+  (bugfix)
+  [PR 1414](https://github.com/intersectmbo/cardano-api/pull/1414)
+
+- Add a `FromJSON` instance for the experimental `TxOut` in the Dijkstra era, and let `FromJSON ScriptInAnyLang` read Plutus V4 scripts.
+  (feature, bugfix)
+  [PR 1405](https://github.com/intersectmbo/cardano-api/pull/1405)
+
+- Add `GenTxBodyFeature` (`WithProtocolParams`, `WithProposals`, `WithVotes`) and the generators `genTxBodyContentWith`, `genValidTxBodyWith` and `genTxWith` to `Test.Gen.Cardano.Api.Typed` in the `cardano-api:gen` sublibrary. Each generator takes a set of features and generates only the listed expensive fields (protocol parameters, governance proposals and votes), so with an empty set transaction generation is much cheaper for test suites that do not need those fields. `genTxBodyContent`, `genValidTxBody` and `genTx` keep their behaviour and generate every feature.
+  (compatible)
+  [PR 1401](https://github.com/intersectmbo/cardano-api/pull/1401)
+
 ## 11.12.0.0 -- 2026-11-05
 
 - Require ouroboros-consensus 5.4, cardano-ledger-core 1.23 and cardano-ledger-alonzo 1.18. `AlonzoEraOnwardsConstraints` and `EraCommonConstraints` now include `Inject (AlonzoContextError era) (ContextError era)`.
