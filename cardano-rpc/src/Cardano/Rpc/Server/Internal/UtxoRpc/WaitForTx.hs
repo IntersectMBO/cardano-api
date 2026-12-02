@@ -44,6 +44,7 @@ import Data.ProtoLens (defMessage)
 import Data.Set qualified as Set
 import Data.Time.Clock (DiffTime)
 import Data.Traversable (mapAccumL)
+import GHC.Clock qualified as Clock
 import Network.GRPC.Spec
   ( GrpcError (GrpcDeadlineExceeded, GrpcInvalidArgument)
   , NextElem (NextElem, NoNextElem)
@@ -230,7 +231,8 @@ toMicros = ceiling . (* 1000000)
 
 -- | The monotonic clock, in seconds since some fixed point.
 getMonotonicDiffTime :: MonadIO m => m DiffTime
-getMonotonicDiffTime = realToFrac <$> getMonotonicTime
+-- Not RIO's getMonotonicTime: unliftio <= 0.2.25.1 returns nanoseconds on macOS.
+getMonotonicDiffTime = realToFrac <$> liftIO Clock.getMonotonicTime
 
 -- | A change on the node that 'waitForTxMethod' wakes up for.
 data NodeChange

@@ -1,0 +1,6 @@
+project: cardano-rpc
+pr: 1430
+kind:
+  - bugfix
+description: |
+  On macOS, `WaitForTx` streams could end with `DEADLINE_EXCEEDED` right after their first update, instead of only after 10 minutes without an update, and the cached Shelley genesis expired at once, so each query that needed it read the file again. Linux and Windows were not affected.

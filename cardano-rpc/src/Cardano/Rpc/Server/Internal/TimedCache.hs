@@ -16,6 +16,7 @@ where
 import RIO
 
 import Data.Time.Clock (DiffTime)
+import GHC.Clock qualified as Clock
 
 -- | Holds at most one value. The value is dropped once no read has happened
 -- for 'expiryTimeout'.
@@ -147,7 +148,8 @@ readThroughCache TimedCache{cacheVar, expiryTimeout} doLoad =
 -- The wall clock would be wrong here. An NTP time jump could drop a value
 -- right after a read, or keep a stale one alive for hours.
 getMonotonicDiffTime :: MonadIO m => m DiffTime
-getMonotonicDiffTime = realToFrac <$> getMonotonicTime
+-- Not RIO's getMonotonicTime: unliftio <= 0.2.25.1 returns nanoseconds on macOS.
+getMonotonicDiffTime = realToFrac <$> liftIO Clock.getMonotonicTime
 
 -- | Sleep for the given duration, rounded up to whole microseconds.
 delayFor :: MonadIO m => DiffTime -> m ()
