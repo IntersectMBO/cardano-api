@@ -234,9 +234,12 @@ source-repository-package
     eras/byron/ledger/impl
     eras/byron/crypto
     eras/shelley/impl
+    eras/shelley/test-suite
+    eras/shelley-ma/test-suite
     eras/mary/impl
     eras/allegra/impl
     eras/alonzo/impl
+    eras/alonzo/test-suite
     eras/babbage/impl
     eras/conway/impl
     eras/dijkstra/impl
