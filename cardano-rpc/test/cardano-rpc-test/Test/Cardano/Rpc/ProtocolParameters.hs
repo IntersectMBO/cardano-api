@@ -11,7 +11,6 @@ import Cardano.Rpc.Server.Internal.UtxoRpc.Type
 
 import Cardano.Ledger.Api qualified as L
 import Cardano.Ledger.BaseTypes qualified as L
-import Cardano.Ledger.Conway.PParams qualified as L
 import Cardano.Ledger.Plutus qualified as L
 
 import RIO

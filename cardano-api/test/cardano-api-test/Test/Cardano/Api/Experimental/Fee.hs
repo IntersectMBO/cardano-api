@@ -539,7 +539,7 @@ genTinySurplusTx era = Exp.obtainCommonConstraints era $ do
     -- Compute F1 via case match on UnsignedTx (needed to bring EraTx into scope)
     L.Coin f1 = case unsignedTx of
       Exp.UnsignedTx prelimLedgerTx ->
-        L.calcMinFeeTx prelimUtxo (exampleProtocolParamsEra era) prelimLedgerTx 0
+        L.calcMinFeeTx prelimUtxo (exampleProtocolParamsEra era) def prelimLedgerTx 0
   -- Surplus just above F1 but well below F2 (≈ F1 + 23). This is enough
   -- to pass fee convergence but not survive adding a change output.
   surplus <- L.Coin <$> Gen.integral (Range.linear (f1 + 4) (f1 + 10))
@@ -760,12 +760,12 @@ prop_calcMinFeeRecursive_cbor_boundary era = Exp.obtainCommonConstraints era $ H
         templateTx
           & L.bodyTxL . L.outputsTxBodyL .~ Seq.singleton changeOut
           & L.bodyTxL . L.feeTxBodyL .~ L.Coin 200_000
-      highFee = L.calcMinFeeTx (L.UTxO templateUtxo) pparams largeTx 0
+      highFee = L.calcMinFeeTx (L.UTxO templateUtxo) pparams def largeTx 0
       smallTx =
         largeTx
           & L.bodyTxL . L.outputsTxBodyL .~ Seq.singleton (changeOut & L.coinTxOutL .~ (boundary - 1))
           & L.bodyTxL . L.feeTxBodyL .~ highFee
-      lowFee = L.calcMinFeeTx (L.UTxO templateUtxo) pparams smallTx 0
+      lowFee = L.calcMinFeeTx (L.UTxO templateUtxo) pparams def smallTx 0
       utxo = L.UTxO $ Map.map (L.coinTxOutL .~ (boundary - 1 + highFee)) templateUtxo
       initialTx = Exp.UnsignedTx $ largeTx & L.bodyTxL . L.feeTxBodyL .~ lowFee
   H.assertWith (highFee - lowFee) (> 1)
@@ -775,11 +775,11 @@ prop_calcMinFeeRecursive_cbor_boundary era = Exp.obtainCommonConstraints era $ H
           & L.bodyTxL . L.feeTxBodyL .~ lowFee
           & L.bodyTxL . L.outputsTxBodyL
             .~ Seq.singleton (changeOut & L.coinTxOutL .~ (boundary - 1 + highFee - lowFee))
-  L.calcMinFeeTx utxo pparams lowFeeTx 0 === highFee
+  L.calcMinFeeTx utxo pparams def lowFeeTx 0 === highFee
   resultTx@(Exp.UnsignedTx resultLedgerTx) <-
     H.leftFail $ Exp.calcMinFeeRecursive changeAddr initialTx utxo pparams mempty mempty 0
   resultLedgerTx ^. L.bodyTxL . L.feeTxBodyL === highFee
-  H.assertWith highFee (>= L.calcMinFeeTx utxo pparams resultLedgerTx 0)
+  H.assertWith highFee (>= L.calcMinFeeTx utxo pparams def resultLedgerTx 0)
   UnexportedLedger.evalBalanceTxBody
     pparams
     (const Nothing)
@@ -804,7 +804,7 @@ prop_calcMinFeeRecursive_stale_fee_reset = H.property $ do
     H.leftFail $
       Exp.calcMinFeeRecursive changeAddr staleTx utxo exampleProtocolParams mempty mempty 0
   let resultFee = resultLedgerTx ^. L.bodyTxL . L.feeTxBodyL
-      minFee = L.calcMinFeeTx utxo exampleProtocolParams resultLedgerTx 0
+      minFee = L.calcMinFeeTx utxo exampleProtocolParams def resultLedgerTx 0
   H.assertWith resultFee (>= minFee)
   H.assertWith resultFee (<= minFee + 4 * feePerByte)
 
@@ -1969,7 +1969,7 @@ prop_guard_auto_balance useReference = H.withTests 10 $ H.property $ do
       $ tx ^. L.witsTxL . L.rdmrsTxWitsL
   actualDatum === Api.toAlonzoData datum
   H.assertWith units $ \u -> L.exUnitsMem u > 0 && L.exUnitsSteps u > 0
-  let minFee = L.calcMinFeeTx utxo params tx 0
+  let minFee = L.calcMinFeeTx utxo params def tx 0
   H.annotateShow minFee
   H.assertWith (tx ^. L.bodyTxL . L.feeTxBodyL) (>= minFee)
   Map.size (tx ^. L.witsTxL . L.scriptTxWitsL) === if useReference then 0 else 1

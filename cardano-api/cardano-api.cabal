@@ -137,6 +137,7 @@ library
     cardano-config ^>=2.2.2,
     cardano-crypto,
     cardano-crypto-class ^>=2.6,
+    cardano-crypto-leios,
     cardano-crypto-wrapper ^>=1.8,
     cardano-data >=1.0,
     cardano-diffusion:{api, cardano-diffusion} ^>=1.3,
