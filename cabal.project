@@ -219,8 +219,8 @@ source-repository-package
 source-repository-package
   type: git
   location: https://github.com/IntersectMBO/cardano-ledger
-  tag: fa5547e6f32509839e725f82f8b4e7edd0d1be63
-  --sha256: sha256-6rjExeivlXMjpSSlJkO7ZVU/PoKJdzbjP+51X2GgYvE=
+  tag: 7e72138b4b4979d6b3159ea5c3adcd2c290f9e7f
+  --sha256: sha256-klL0aCRzCxdnj+TClX52PoA+ycbvEo76QglYzzYw7zg=
   subdir:
     libs/cardano-data
     libs/cardano-ledger-api
@@ -259,8 +259,8 @@ source-repository-package
 source-repository-package
   type: git
   location: https://github.com/IntersectMBO/ouroboros-consensus
-  tag: 34a515b82439260f08513b6a4655a32e0caf634b
-  --sha256: sha256-tK5FkvTLq9gtcQpeykf5r+IX28E11AjAg00WT5MQeJc=
+  tag: d6856cd1ef9bf303cd73798f5aff6032f555c5d6
+  --sha256: sha256-+yaqE+2L1l0bomW8+yix4rJ9OyJYJ/wDuo+Dxa859Pw=
 
 allow-newer:
     , cardano-config:cardano-crypto-class
