@@ -25,6 +25,7 @@ import Control.Exception.Safe
 import GHC.Stack
 import System.Directory (doesFileExist)
 import System.IO (Handle)
+import System.IO.Error (ioeGetFileName)
 
 class Error e where
   prettyError :: e -> Doc ann
@@ -103,7 +104,11 @@ instance Error e => Error (FileError e) where
     FileDoesNotExistError path ->
       "Error file not found at: " <> pretty path
     FileIOError path ioe ->
-      pretty path <> ": " <> pretty (displayException ioe)
+      let message = pretty (displayException ioe)
+       in case ioeGetFileName ioe of
+            Just exceptionPath
+              | exceptionPath == path -> message
+            _ -> pretty path <> ": " <> message
     FileError path e ->
       pretty path <> ": " <> prettyError e
 
