@@ -1,5 +1,6 @@
 project: cardano-api
 pr: 1436
 kind:
+  - breaking
   - bugfix
-description: Avoid repeating the path in FileIOError messages when the underlying exception already contains the same filename, while preserving the operation, failure reason, and any different filename.
+description: Avoid repeating the path in FileIOError messages when the underlying exception already contains the same filename, while preserving the operation, failure reason, and any different filename. This changes prettyError/displayError output; downstream message assertions or parsers that expect the duplicated path prefix must be updated.

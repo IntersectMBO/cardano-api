@@ -103,12 +103,9 @@ instance Error e => Error (FileError e) where
         ]
     FileDoesNotExistError path ->
       "Error file not found at: " <> pretty path
-    FileIOError path ioe ->
-      let message = pretty (displayException ioe)
-       in case ioeGetFileName ioe of
-            Just exceptionPath
-              | exceptionPath == path -> message
-            _ -> pretty path <> ": " <> message
+    FileIOError path ioe
+      | ioeGetFileName ioe == Just path -> pretty $ displayException ioe
+      | otherwise -> pretty path <> ": " <> pretty (displayException ioe)
     FileError path e ->
       pretty path <> ": " <> prettyError e
 
