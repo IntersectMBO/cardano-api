@@ -25,8 +25,8 @@ jobs:
       matrix:
         # 9.14.1: GHC 9.14.2 ships containers-0.8.1, which breaks nonempty-containers.
         # Unpin after https://github.com/mstksg/nonempty-containers/pull/25 is released.
-        ghc: [&ghc-stable "9.6", "9.10", &ghc-latest "9.12", "9.14.1"]
-        cabal: [&cabal-version "3.18"]
+        ghc: [&ghc-stable "9.6.7", "9.10.3", &ghc-latest "9.12.4", "9.14.1"]
+        cabal: [&cabal-version "3.18.2.0"]
         os: [ubuntu-latest]
         include:
           # Using include, to make sure there will only be one macOS job, even if the matrix gets expanded later on.
@@ -176,7 +176,7 @@ jobs:
         with:
           extra_nix_config: |
             extra-substituters = https://cache.iog.io https://cache.zw3rk.com
-            extra-trusted-public-keys = hydra.iohk.io:f/Ea+s+dFdN+3Y/G+FDgSq+a5NEWhJGzdjvKNGv0/EQ= loony-tools:pr9m4BkM/5/eSTZlkQyRt57Jz7OMBxNSUiMC4FkcNfk=
+            extra-trusted-public-keys = cache.iog.io:WRJe6Seo/cztEAe2f1vTQw26eX+7A37tnps9jdUsgJA= loony-tools:pr9m4BkM/5/eSTZlkQyRt57Jz7OMBxNSUiMC4FkcNfk=
             allow-import-from-derivation = true
 
       - uses: rrbutani/use-nix-shell-action@59a52b2b9bbfe3cc0e7deb8f9059abe37a439edf # v1.1.0
