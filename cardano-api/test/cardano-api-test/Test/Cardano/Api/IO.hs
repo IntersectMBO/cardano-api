@@ -31,6 +31,7 @@ import System.IO
   , stdout
   , withFile
   )
+import System.IO.Error (doesNotExistErrorType, ioeSetErrorString, mkIOError)
 
 import Test.Cardano.Api.IO.Compat (makeGroupOtherReadable, readPipeWrittenThrough)
 
@@ -40,6 +41,33 @@ import Hedgehog.Extras.Stock.OS (isWin32)
 import Hedgehog.Internal.Property
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.Hedgehog
+
+prop_fileIOErrorMatchingFilename :: Property
+prop_fileIOErrorMatchingFilename = H.propertyOnce $ do
+  let ioe =
+        ioeSetErrorString
+          (mkIOError doesNotExistErrorType "withBinaryFile" Nothing (Just "p"))
+          "missing file"
+  displayError (FileIOError "p" ioe :: FileError ())
+    === "p: withBinaryFile: does not exist (missing file)"
+
+prop_fileIOErrorWithoutFilename :: Property
+prop_fileIOErrorWithoutFilename = H.propertyOnce $ do
+  let ioe =
+        ioeSetErrorString
+          (mkIOError doesNotExistErrorType "withBinaryFile" Nothing Nothing)
+          "missing file"
+  displayError (FileIOError "p" ioe :: FileError ())
+    === "p: withBinaryFile: does not exist (missing file)"
+
+prop_fileIOErrorDifferentFilename :: Property
+prop_fileIOErrorDifferentFilename = H.propertyOnce $ do
+  let ioe =
+        ioeSetErrorString
+          (mkIOError doesNotExistErrorType "withBinaryFile" Nothing (Just "q"))
+          "missing file"
+  displayError (FileIOError "p" ioe :: FileError ())
+    === "p: q: withBinaryFile: does not exist (missing file)"
 
 prop_createVrfFileWithOwnerPermissions :: Property
 prop_createVrfFileWithOwnerPermissions =
@@ -215,7 +243,13 @@ tests :: TestTree
 tests =
   testGroup
     "Test.Cardano.Api.IO"
-    [ testProperty "Create VRF File with Owner Permissions" prop_createVrfFileWithOwnerPermissions
+    [ testGroup
+        "FileIOError"
+        [ testProperty "Matching filename appears once" prop_fileIOErrorMatchingFilename
+        , testProperty "Missing filename uses wrapper path" prop_fileIOErrorWithoutFilename
+        , testProperty "Different filename preserves both paths" prop_fileIOErrorDifferentFilename
+        ]
+    , testProperty "Create VRF File with Owner Permissions" prop_createVrfFileWithOwnerPermissions
     , testProperty "Overwrite file with Owner Permissions" prop_overwriteFileWithOwnerPermissions
     , testProperty "writeSecrets overwrites its own output" prop_writeSecretsOverwritesItsOwnOutput
     , testProperty "Write with Owner Permissions to a pipe" prop_writeWithOwnerPermissionsToPipe
