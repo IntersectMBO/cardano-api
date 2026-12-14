@@ -6,6 +6,10 @@
 {-# LANGUAGE TypeApplications #-}
 {-# LANGUAGE TypeFamilies #-}
 
+-- | Fee calculation tests, including sub-transaction balancing in
+-- "Test.Cardano.Api.Experimental.Fee.Ada",
+-- "Test.Cardano.Api.Experimental.Fee.NativeAssets" and
+-- "Test.Cardano.Api.Experimental.Fee.Constraints".
 module Test.Cardano.Api.Experimental.Fee
   ( tests
   )
@@ -74,6 +78,22 @@ import Test.Gen.Cardano.Api.Typed
   )
 
 import Test.Cardano.Api.Experimental (exampleProtocolParams, exampleProtocolParamsEra)
+import Test.Cardano.Api.Experimental.Fee.Ada qualified as Ada
+import Test.Cardano.Api.Experimental.Fee.Common
+  ( autoBalanceTestTransaction
+  , dijkstraTestParams
+  , testEpochInfo
+  , testSystemStart
+  )
+import Test.Cardano.Api.Experimental.Fee.Constraints qualified as Constraints
+import Test.Cardano.Api.Experimental.Fee.Gen.Guard
+  ( PlutusV4ReferenceScriptGuardTestInputs (..)
+  , alwaysSucceedsGuardScript
+  , genPlutusGuardsWithReferenceScripts
+  , genPlutusGuardsWithScriptWitnesses
+  , genPlutusV4ReferenceScriptGuardTestInputs
+  )
+import Test.Cardano.Api.Experimental.Fee.NativeAssets qualified as NativeAssets
 import Test.Cardano.Api.Transaction.Fixtures (mkTxIn)
 
 import Hedgehog (Gen, Property, (===))
@@ -92,12 +112,15 @@ tests :: TestTree
 tests =
   testGroup
     "Test.Cardano.Api.Experimental.Fee"
-    [ testGroup
+    [ Ada.tests
+    , NativeAssets.tests
+    , Constraints.tests
+    , testGroup
         "guard constructor"
         [ testProperty "preserves ordered credentials and optional witnesses" prop_mkTxGuards_order
         , testProperty "empty guards contain no entries" unit_emptyTxGuards
         , testProperty "rejects duplicate credentials" prop_mkTxGuards_duplicates
-        , testProperty "checks credential kinds and inline script hashes" prop_mkTxGuards_validation
+        , testProperty "checks credential kinds and script witness hashes" prop_mkTxGuards_validation
         ]
     , testGroup
         "guard witnesses"
@@ -109,6 +132,12 @@ tests =
             "preserves guard order and substitutes only guarding budgets"
             prop_guard_execution_units
         , testProperty "counts native guard signing keys" prop_guard_native_key_estimate
+        , testProperty
+            "automatically evaluates and balances a Plutus V4 guard with a script witness"
+            prop_guard_with_script_witness
+        , testProperty
+            "automatically evaluates and balances a Plutus V4 guard with a reference script"
+            prop_guard_with_reference_script
         , testProperty
             "automatically evaluates and balances an inline Plutus V4 guard"
             (prop_guard_auto_balance False)
@@ -217,6 +246,12 @@ tests =
         , testProperty
             "zero ada balance with negative assets fails with TxBodyErrorBalanceNegative"
             prop_makeTransactionBodyAutoBalance_fails_on_zero_ada_negative_assets
+        , testProperty
+            "Conway transaction requires spending inputs"
+            (prop_makeTransactionBodyAutoBalance_empty_inputs Exp.ConwayEra)
+        , testProperty
+            "Dijkstra transaction without sub-transactions requires spending inputs"
+            (prop_makeTransactionBodyAutoBalance_empty_inputs Exp.DijkstraEra)
         ]
     , testGroup
         "evaluateTransaction"
@@ -997,6 +1032,24 @@ prop_makeTransactionBodyAutoBalance_fails_on_zero_ada_negative_assets = H.proper
     Right _ ->
       H.annotate "Expected TxBodyErrorBalanceNegative but tx balanced successfully"
         >> H.failure
+
+-- | Transactions without sub-transactions must also have spending inputs in both eras.
+prop_makeTransactionBodyAutoBalance_empty_inputs :: Exp.Era era -> Property
+prop_makeTransactionBodyAutoBalance_empty_inputs era = Exp.obtainCommonConstraints era $ H.withTests 10 $ H.property $ do
+  address <- H.forAll $ genAddressInEra (convert era)
+  let params = exampleProtocolParamsEra era
+  case Exp.makeTransactionBodyAutoBalance
+    testSystemStart
+    testEpochInfo
+    params
+    mempty
+    mempty
+    mempty
+    (Exp.defaultTxBodyContent & Exp.setTxProtocolParams params)
+    address
+    Nothing of
+    Left Exp.TxBodyErrorEmptyTopLevelInputs -> pure ()
+    other -> H.annotateShow (fmap fst other) >> H.failure
 
 -- | A well-funded transaction returns a positive fee from 'evaluateTransaction'.
 prop_evaluateTransaction_positive_fee :: Property
@@ -1976,6 +2029,74 @@ prop_guard_auto_balance useReference = H.withTests 10 $ H.property $ do
   tx ^. L.bodyTxL . L.referenceInputsTxBodyL
     === Set.fromList [Api.toShelleyTxIn reference | useReference]
 
+-- | Evaluate a directly supplied V4 guard and replace its zero execution budget.
+prop_guard_with_script_witness :: Property
+prop_guard_with_script_witness = H.withTests 10 $ H.property $ do
+  script <- H.evalEither alwaysSucceedsGuardScript
+  testInputs <- H.forAll $ genPlutusV4ReferenceScriptGuardTestInputs script
+  (redeemer, guards) <- H.forAll $ genPlutusGuardsWithScriptWitnesses script (Api.ExecutionUnits 0 0)
+  let txBodyContent = guardTopLevelTxBodyContent testInputs & Exp.setTxGuards guards
+  (Exp.UnsignedTx tx, _) <-
+    H.evalEither $
+      autoBalanceTestTransaction (guardTestOutputAddress testInputs) (guardUTxO testInputs) txBodyContent
+  assertEvaluatedGuard redeemer testInputs tx
+  -- Keep the Plutus V4 script in the transaction witnesses; add no reference input.
+  Map.size (tx ^. L.witsTxL . L.scriptTxWitsL) === 1
+  tx ^. L.bodyTxL . L.referenceInputsTxBodyL === Set.empty
+
+-- | Evaluate a V4 reference script without copying it into the transaction witnesses.
+prop_guard_with_reference_script :: Property
+prop_guard_with_reference_script = H.withTests 10 $ H.property $ do
+  script <- H.evalEither alwaysSucceedsGuardScript
+  testInputs <- H.forAll $ genPlutusV4ReferenceScriptGuardTestInputs script
+  (redeemer, guards) <-
+    H.forAll $
+      genPlutusGuardsWithReferenceScripts script (guardReferenceInput testInputs) (Api.ExecutionUnits 0 0)
+  let txBodyContent =
+        guardTopLevelTxBodyContent testInputs
+          & Exp.setTxGuards guards
+          & Exp.setTxInsReference (Exp.TxInsReference [guardReferenceInput testInputs] Set.empty)
+  (Exp.UnsignedTx tx, _) <-
+    H.evalEither $
+      autoBalanceTestTransaction (guardTestOutputAddress testInputs) (guardUTxO testInputs) txBodyContent
+  assertEvaluatedGuard redeemer testInputs tx
+  -- Keep the Plutus V4 reference input without copying its script into the witnesses.
+  Map.size (tx ^. L.witsTxL . L.scriptTxWitsL) === 0
+  tx ^. L.bodyTxL . L.referenceInputsTxBodyL
+    === Set.singleton (Api.toShelleyTxIn $ guardReferenceInput testInputs)
+
+-- | Build 'Exp.TxBodyContent' with funding, collateral and test protocol parameters.
+-- The caller adds Plutus V4 script guards and any reference inputs.
+guardTopLevelTxBodyContent
+  :: PlutusV4ReferenceScriptGuardTestInputs -> Exp.TxBodyContent (Exp.LedgerEra Exp.DijkstraEra)
+guardTopLevelTxBodyContent testInputs =
+  Exp.defaultTxBodyContent
+    & Exp.setTxIns [(guardFundingInput testInputs, Exp.AnyKeyWitnessPlaceholder)]
+    & Exp.setTxInsCollateral [guardCollateralInput testInputs]
+    & Exp.setTxProtocolParams dijkstraTestParams
+
+-- | Check Plutus V4 redeemer preservation, measured execution units and minimum fee.
+assertEvaluatedGuard
+  :: Api.HashableScriptData
+  -> PlutusV4ReferenceScriptGuardTestInputs
+  -> L.Tx L.TopTx (Exp.LedgerEra Exp.DijkstraEra)
+  -> H.PropertyT IO ()
+assertEvaluatedGuard expectedRedeemer testInputs tx = do
+  -- The sole Plutus V4 script guard must retain its redeemer at guard index zero.
+  (actualDatum, units) <-
+    H.evalMaybe
+      $ Map.lookup (L.DijkstraGuarding $ L.AsIx 0)
+      $ Alonzo.unRedeemers
+      $ tx ^. L.witsTxL . L.rdmrsTxWitsL
+  -- Evaluation must preserve the redeemer data.
+  actualDatum === Api.toAlonzoData expectedRedeemer
+  -- Replace the zero Plutus V4 budget with positive memory and step costs.
+  H.assertWith units $ \u -> L.exUnitsMem u > 0 && L.exUnitsSteps u > 0
+  -- The fee must cover the final body and measured execution units.
+  let minFee = L.calcMinFeeTx (guardUTxO testInputs) dijkstraTestParams def tx 0
+  H.annotateShow minFee
+  H.assertWith (tx ^. L.bodyTxL . L.feeTxBodyL) (>= minFee)
+
 paymentGuardCredential :: Api.Hash Api.PaymentKey -> L.Credential L.Guard
 paymentGuardCredential (Api.PaymentKeyHash key) = L.KeyHashObj (coerceKeyRole key)
 
@@ -2022,22 +2143,23 @@ genGuardEntries = Gen.frequency [(1, pure ([], [])), (4, mixedGuards)]
               <*> genExecutionUnits
           )
 
+-- | Require 5% coverage for each native/Plutus V4 witness form and missing script witnesses.
 coverGuardWitnesses
   :: [(L.Credential L.Guard, Maybe (Exp.ScriptGuardWitness (Exp.LedgerEra Exp.DijkstraEra)))]
   -> H.PropertyT IO ()
 coverGuardWitnesses entries = do
   let witnesses = map snd entries
-  H.cover 5 "inline native guards"
+  H.cover 5 "native guards with script witnesses"
     $ not
     $ null [() | Just (Exp.NativeGuardWitness Exp.SScript{}) <- witnesses]
-  H.cover 5 "reference native guards"
+  H.cover 5 "native guards with reference scripts"
     $ not
     $ null [() | Just (Exp.NativeGuardWitness Exp.SReferenceScript{}) <- witnesses]
-  H.cover 5 "inline Plutus V4 guards"
+  H.cover 5 "Plutus V4 guards with script witnesses"
     $ not
     $ null
       [() | Just (Exp.PlutusGuardWitness (Exp.PlutusScriptWitness _ Exp.PScript{} _ _ _)) <- witnesses]
-  H.cover 5 "reference Plutus V4 guards"
+  H.cover 5 "Plutus V4 guards with reference scripts"
     $ not
     $ null
       [ ()
