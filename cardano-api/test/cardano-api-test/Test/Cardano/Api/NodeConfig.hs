@@ -90,7 +90,7 @@ dijkstraKeys enabled dir =
   [ "ExperimentalHardForksEnabled" Aeson..= enabled
   , "DijkstraGenesisFile" Aeson..= (dir </> "dijkstra-genesis.json")
   , "DijkstraGenesisHash"
-      Aeson..= ("6569e322c881684123b5f962176afb8d99d664123b066d24e7d32ad651dc0f95" :: Text)
+      Aeson..= ("a57a7972183aef813bbdd1e810105081f5cbc20a0380e996708771455d17fec9" :: Text)
   ]
 
 -- | Write the configuration to a file in a fresh workspace, and use the file.
