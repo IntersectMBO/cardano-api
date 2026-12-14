@@ -151,7 +151,6 @@ allow-newer:
   , grpc-spec:aeson
   , hedgehog-extras:aeson
   , microstache:aeson
-  , monad-control:transformers
   , http-api-data:text-iso8601
   -- cardano-addresses-4.0.x bounds crypton < 1.1 but we have 1.1.4
   , cardano-addresses:crypton
