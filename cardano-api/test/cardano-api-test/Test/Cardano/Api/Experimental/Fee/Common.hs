@@ -30,6 +30,7 @@ import Cardano.Slotting.EpochInfo qualified as Slotting
 import Cardano.Slotting.Slot qualified as Slotting
 import Cardano.Slotting.Time qualified as Slotting
 
+import Data.Default (def)
 import Data.Time.Clock.POSIX qualified as Time
 import GHC.Exts (IsList (..))
 import Lens.Micro
@@ -150,6 +151,6 @@ assertChangeFeeAndUnchangedSubTransactions testData tx = do
   let evaluation = Exp.evaluateTransaction testSystemStart testEpochInfo dijkstraTestParams mempty mempty utxo tx
   H.annotate "The combined transaction must have no remaining ada or native-asset balance."
   Exp.txEvalBalance evaluation === mempty
-  let minimumFee = L.calcMinFeeTx utxo dijkstraTestParams tx 0
+  let minimumFee = L.calcMinFeeTx utxo dijkstraTestParams def tx 0
   H.annotate "The returned fee must cover the ledger minimum for the resulting transaction."
   H.assertWith (fee, minimumFee) (uncurry (>=))
