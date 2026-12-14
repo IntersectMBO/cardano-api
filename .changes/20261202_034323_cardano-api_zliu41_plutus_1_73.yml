@@ -1,0 +1,5 @@
+description: Bump Plutus to 1.73
+kind:
+- maintenance
+pr: 1433
+project: cardano-api
