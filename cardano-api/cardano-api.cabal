@@ -150,9 +150,9 @@ library
     cardano-ledger-byron >=1.2,
     cardano-ledger-conway >=1.19,
     cardano-ledger-core:{cardano-ledger-core, testlib} >=1.23,
-    cardano-ledger-dijkstra >=0.1,
+    cardano-ledger-dijkstra >=0.5,
     cardano-ledger-mary >=1.8,
-    cardano-ledger-shelley >=1.16,
+    cardano-ledger-shelley >=1.21,
     cardano-protocol ^>=0.3,
     cardano-protocol-tpraos >=1.4,
     cardano-slotting >=0.2.0.0,
@@ -429,6 +429,12 @@ test-suite cardano-api-test
     Test.Cardano.Api.Experimental.Collateral
     Test.Cardano.Api.Experimental.Collateral.MissingInputs
     Test.Cardano.Api.Experimental.Fee
+    Test.Cardano.Api.Experimental.Fee.Ada
+    Test.Cardano.Api.Experimental.Fee.Common
+    Test.Cardano.Api.Experimental.Fee.Constraints
+    Test.Cardano.Api.Experimental.Fee.Gen.Guard
+    Test.Cardano.Api.Experimental.Fee.Gen.SubTransaction
+    Test.Cardano.Api.Experimental.Fee.NativeAssets
     Test.Cardano.Api.Experimental.View
     Test.Cardano.Api.Genesis
     Test.Cardano.Api.GovAnchorValidation
