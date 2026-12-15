@@ -1,5 +1,59 @@
 # Changelog for cardano-rpc
 
+## 11.6.0.0 -- 2026-12-15
+
+- On macOS, `WaitForTx` streams could end with `DEADLINE_EXCEEDED` right after their first update, instead of only after 10 minutes without an update, and the cached Shelley genesis expired at once, so each query that needed it read the file again. Linux and Windows were not affected.
+  (bugfix)
+  [PR 1430](https://github.com/intersectmbo/cardano-api/pull/1430)
+
+- UTxO RPC requests that name an output index above 65535 are now rejected with `INVALID_ARGUMENT` instead of silently wrapping the index and returning a different UTxO. A `ReadUtxos` request key with a malformed transaction hash is now also rejected with `INVALID_ARGUMENT`.
+  (bugfix)
+  [PR 1429](https://github.com/intersectmbo/cardano-api/pull/1429)
+
+- The gRPC server now honours the `field_mask` of the Query service methods `ReadUtxos`, `SearchUtxos`, `ReadGenesis` and `ReadEraSummary`, which previously accepted the mask and ignored it. Each method returns only the selected fields and skips the node queries and genesis file reads that unselected top-level fields of the response would need, so a client that asks for fewer fields gets a smaller response and often a cheaper one. Selecting any part of the Cardano genesis configuration or of an era boundary still converts all of it. The mask rules are the same as for `ReadParams` and `WatchMempool`.
+  (feature)
+  [PR 1407](https://github.com/intersectmbo/cardano-api/pull/1407)
+
+- The gRPC server now honours the `field_mask` of the Sync service methods `FetchBlock` and `FollowTip`, which previously accepted the mask and ignored it. Each response, and each message streamed by `FollowTip`, contains only the selected fields, and the server reads from the node only the parts of a block that the mask needs: the raw bytes for `native_bytes`, only the header for `cardano.header` without the body, and the parsed block for `cardano.body`. `FollowTip` reads the chain tip only when `tip` is selected. The mask rules are the same as for `ReadParams` and `WatchMempool`.
+  
+  `FetchBlock` still returns `NOT_FOUND` for a missing block under any mask, but it now checks the hash of every reference before it reads any block, so an invalid hash in a later reference is reported before a missing block in an earlier one. `FollowTip` still sends one message per chain event, and a mask never changes which action (apply, undo or reset) a message carries; a message whose action the mask leaves out arrives without it.
+  
+  `Cardano.Rpc.Server.NodeKernelAccess` adds `fetchBlockReading` and `withFollowerReading`, which read only the chosen parts of each block. `followTipStream` in `Cardano.Rpc.Server.Internal.UtxoRpc.Sync` no longer takes the slot-to-timestamp action, now takes the field mask after the undo limit, and its follower and re-fetch function now yield actions that build the block message instead of the raw bytes and parsed block, while the tip read returns `Maybe BlockRef` without the `Proto` wrapper. To migrate, open the follower with `withFollowerReading` and build each block message with `anyChainBlockRead` from `Cardano.Rpc.Server.Internal.UtxoRpc.Type.Block`, passing it the slot-to-timestamp action.
+  (feature, breaking)
+  [PR 1397](https://github.com/intersectmbo/cardano-api/pull/1397)
+
+- The gRPC server now rejects a `start_token` in the UTxO RPC `SearchUtxos` method that is not a token returned by an earlier page, with the gRPC status `INVALID_ARGUMENT`. Previously such a token was silently ignored and the results restarted from the first page. An absent or empty `start_token` still returns the first page.
+  
+  For library users, `paginateByTxIn` in `Cardano.Rpc.Server.Internal.UtxoRpc.Query` now takes the parsed cursor (`Maybe TxIn`) instead of the raw token; parse the request's `start_token` with `parseStartToken`.
+  (bugfix, breaking)
+  [PR 1397](https://github.com/intersectmbo/cardano-api/pull/1397)
+
+- The gRPC server now honours the `field_mask` of `ReadParams` (Query service) and `WatchMempool` (Submit service), which previously accepted the mask and ignored it. `ReadParams` returns only the selected fields and skips the node queries it does not need: the protocol parameters query when `values` is not selected, and the chain tip queries when `ledger_tip` is not selected. `WatchMempool` returns only the selected fields of each streamed transaction, for example `tx.native_bytes`, and serialises and converts a transaction only when the mask or the request predicate needs it. Paths start at the response message and may continue through repeated fields, where they apply to every element. Paths that do not name a field are ignored without an error. An absent or empty mask, or a `*` path, returns every field, and a mask whose paths are all ignored returns an empty response. The masks of the other methods (`ReadGenesis`, `ReadEraSummary`, `ReadUtxos`, `SearchUtxos`, `FetchBlock` and `FollowTip`) are still ignored.
+  (feature)
+  [PR 1394](https://github.com/intersectmbo/cardano-api/pull/1394)
+
+- Handle guarding script witness indices in transaction evaluation, preserving the index and reporting the unspecified redeemer purpose until UTxORPC supports guarding scripts.
+  (bugfix)
+  [PR 1381](https://github.com/intersectmbo/cardano-api/pull/1381)
+
+- Handle `RequireGuard` in the legacy simple script to UTxORPC converter, matching the ledger-direct converter by emitting an empty native script message until UTxORPC supports guards. Preserve the positions of guards nested in script lists.
+  (bugfix)
+  [PR 1374](https://github.com/intersectmbo/cardano-api/pull/1374)
+
+- `ChainChange` and `ChainFollower` in `Cardano.Rpc.Server.NodeKernelAccess` now take the type of the per-block payload as a parameter. `withFollower` keeps giving the raw block bytes together with the parsed block, as `ChainFollower (ByteString, BlockInMode)`, and the new `withBlockFollower` gives only the parsed block, as `ChainFollower BlockInMode`. Code that names the old unparameterised `ChainChange` or `ChainFollower` types must add the payload type. The follower API now lives in the internal module `Cardano.Rpc.Server.NodeKernelAccess.Internal.Follower` and is re-exported from `Cardano.Rpc.Server.NodeKernelAccess`.
+  
+  `ChainFollower` also has a new `tryNextChange` field that returns the next change without blocking, and `NodeKernelAccess` now also exports the STM reads `readChainTipPoint`, `readMempoolSnapshot` and `readCurrentEra`, so callers can wait for the chain tip or mempool to change. The new `positionFollowerAtCurrentTip` moves a freshly opened follower to the current chain tip and returns that point.
+  (breaking)
+  [PR 1351](https://github.com/intersectmbo/cardano-api/pull/1351)
+
+- Add the `WaitForTx` method to the UTxO RPC submit service, which streams the progress of the given transactions until they are confirmed on chain. A `WaitForTx` stream that sends no update for 10 minutes ends with `DEADLINE_EXCEEDED`. Clients can reopen it, but the new stream does not report confirmations that occurred before it opened. A request with more than 500 transaction references is rejected with `INVALID_ARGUMENT`.
+  (feature)
+  [PR 1351](https://github.com/intersectmbo/cardano-api/pull/1351)
+
+- `MempoolWatchSnapshot` in `Cardano.Rpc.Server.NodeKernelAccess` no longer has the `mempoolWatchTicketNumbers` and `mempoolWatchSlotNo` fields; only `mempoolWatchTxsAfter` remains, so read new entries through it. `nextMempoolWatchSnapshot` and the next-snapshot callback of `watchMempoolStream` now take the last seen `TicketNo` instead of the previous snapshot, and return once the mempool holds an entry newer than that ticket. A waiting `WatchMempool` stream therefore wakes only when a transaction newer than the last one it sent arrives, so removals and slot-only changes no longer wake it. Its messages are unchanged.
+  (breaking)
+  [PR 1351](https://github.com/intersectmbo/cardano-api/pull/1351)
+
 ## 11.5.0.0 -- 2026-10-07
 
 - The IPv4 address of a stake pool relay is no longer byte-reversed in the stake pool registration certificates of transactions returned over gRPC; this is fixed by requiring cardano-ledger-binary 1.9.1.0 (IntersectMBO/cardano-cli#1442).
