@@ -408,7 +408,7 @@ data LocalNodeClientProtocolsForBlock block
       :: Maybe
            ( LocalTxMonitorClient
                (Consensus.TxId (Consensus.GenTx block))
-               (Consensus.GenTx block)
+               (Consensus.LocalTxMonitorTx block)
                SlotNo
                IO
                ()
@@ -466,11 +466,16 @@ convLocalTxMonitoringClient
   => Consensus.CardanoBlock StandardCrypto ~ block
   => Functor m
   => LocalTxMonitorClient TxIdInMode TxInMode SlotNo m a
-  -> LocalTxMonitorClient (Consensus.TxId (Consensus.GenTx block)) (Consensus.GenTx block) SlotNo m a
+  -> LocalTxMonitorClient
+       (Consensus.TxId (Consensus.GenTx block))
+       (Consensus.LocalTxMonitorTx block)
+       SlotNo
+       m
+       a
 convLocalTxMonitoringClient =
   mapLocalTxMonitoringClient
     toConsensusTxId
-    fromConsensusGenTx
+    fromConsensusLocalTxMonitorTx
 
 convLocalChainSyncClient
   :: forall block m a

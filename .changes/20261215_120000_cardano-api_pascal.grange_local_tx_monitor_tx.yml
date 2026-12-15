@@ -1,0 +1,10 @@
+project: cardano-api
+pr: 1441
+kind:
+  - feature
+description: |
+  Follow ouroboros-consensus#2578: LocalTxMonitor serves `LocalTxMonitorTx` instead of `GenTx`.
+  CIP-0167 removes the `is_valid` flag from the submission (mempool) format of Dijkstra transactions, so a
+  LocalTxMonitor client could no longer tell the phase-2 invalid transactions the mempool admits from the valid ones.
+  From Dijkstra on, the `TxInMode` a LocalTxMonitor client receives keeps the node's phase-2 verdict again.
+  The public API does not change.
