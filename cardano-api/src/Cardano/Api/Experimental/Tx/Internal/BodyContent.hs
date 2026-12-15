@@ -213,6 +213,11 @@ import Cardano.Api.Value.Internal
   , toMaryValue
   )
 
+import Cardano.Base.Bytes
+  ( byteArrayFromByteString
+  , byteArrayFromShortByteString
+  , byteArrayToShortByteString
+  )
 import Cardano.Binary qualified as CBOR
 import Cardano.Ledger.Alonzo.Scripts qualified as L
 import Cardano.Ledger.Alonzo.Tx qualified as L
@@ -237,7 +242,6 @@ import Data.Aeson (FromJSON (..), ToJSON (..), (.:), (.:?), (.=))
 import Data.Aeson qualified as Aeson
 import Data.Aeson.Types (Pair, Parser)
 import Data.ByteString.Base16 qualified as Base16
-import Data.ByteString.Short qualified as SBS
 import Data.Functor
 import Data.List qualified as List
 import Data.List.NonEmpty (NonEmpty)
@@ -604,7 +608,7 @@ ledgerScriptToScriptInAnyLang script =
     Nothing ->
       case L.toPlutusScript script of
         Just ps -> L.withPlutusScript ps $ \plutus ->
-          let sbs = unPlutusBinary (L.plutusBinary plutus)
+          let sbs = byteArrayToShortByteString (unPlutusBinary (L.plutusBinary plutus))
            in case plutusLanguage plutus of
                 Plutus.PlutusV1 ->
                   ScriptInAnyLang (PlutusScriptLanguage PlutusScriptV1) $
@@ -633,16 +637,20 @@ scriptInAnyLangToLedgerScript toNativeScript (ScriptInAnyLang lang script) =
       pure $ Ledger.fromNativeScript (toNativeScript ss)
     (PlutusScriptLanguage PlutusScriptV1, OldScript.PlutusScript _ (PlutusScriptSerialised sbs)) ->
       L.fromPlutusScript
-        <$> L.mkPlutusScript (Plutus.Plutus (PlutusBinary sbs) :: Plutus.Plutus 'Plutus.PlutusV1)
+        <$> L.mkPlutusScript
+          (Plutus.Plutus (PlutusBinary (byteArrayFromShortByteString sbs)) :: Plutus.Plutus 'Plutus.PlutusV1)
     (PlutusScriptLanguage PlutusScriptV2, OldScript.PlutusScript _ (PlutusScriptSerialised sbs)) ->
       L.fromPlutusScript
-        <$> L.mkPlutusScript (Plutus.Plutus (PlutusBinary sbs) :: Plutus.Plutus 'Plutus.PlutusV2)
+        <$> L.mkPlutusScript
+          (Plutus.Plutus (PlutusBinary (byteArrayFromShortByteString sbs)) :: Plutus.Plutus 'Plutus.PlutusV2)
     (PlutusScriptLanguage PlutusScriptV3, OldScript.PlutusScript _ (PlutusScriptSerialised sbs)) ->
       L.fromPlutusScript
-        <$> L.mkPlutusScript (Plutus.Plutus (PlutusBinary sbs) :: Plutus.Plutus 'Plutus.PlutusV3)
+        <$> L.mkPlutusScript
+          (Plutus.Plutus (PlutusBinary (byteArrayFromShortByteString sbs)) :: Plutus.Plutus 'Plutus.PlutusV3)
     (PlutusScriptLanguage PlutusScriptV4, OldScript.PlutusScript _ (PlutusScriptSerialised sbs)) ->
       L.fromPlutusScript
-        <$> L.mkPlutusScript (Plutus.Plutus (PlutusBinary sbs) :: Plutus.Plutus 'Plutus.PlutusV4)
+        <$> L.mkPlutusScript
+          (Plutus.Plutus (PlutusBinary (byteArrayFromShortByteString sbs)) :: Plutus.Plutus 'Plutus.PlutusV4)
 
 deriving instance (Show (TxOut era))
 
@@ -740,7 +748,7 @@ babbageOnwardsTxOutParseJson toNativeScript baseTxOut o = do
       binaryData <-
         failEitherWith
           ("babbageOnwardsTxOutParseJson: failed to CBOR-decode inlineDatumRaw: " <>)
-          $ L.makeBinaryData (SBS.toShort rawBytes)
+          $ L.makeBinaryData (byteArrayFromByteString rawBytes)
       when (L.hashBinaryData binaryData /= expectedHash)
         $ fail
         $ mconcat

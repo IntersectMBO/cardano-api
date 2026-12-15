@@ -17,6 +17,7 @@ import Cardano.Api.Experimental.Plutus qualified as ExpPlutus
 import Cardano.Api.Experimental.Tx qualified as Exp
 import Cardano.Api.Ledger qualified as L
 
+import Cardano.Base.Bytes (byteArrayFromByteString)
 import Cardano.Ledger.Alonzo.Scripts qualified as Alonzo
 import Cardano.Ledger.Conway.Scripts qualified as Conway
 import Cardano.Ledger.Core qualified as L
@@ -200,7 +201,7 @@ prop_makeTransactionBodyAutoBalance_return_collateral_with_tokens_below_min_utxo
       tokenValue coin =
         L.MaryValue coin
           $ L.MultiAsset
-          $ Map.singleton (L.PolicyID ledgerScriptHash) (Map.singleton (Mary.AssetName "eeee") 1)
+          $ Map.singleton (L.PolicyID ledgerScriptHash) (Map.singleton (Mary.AssetName (byteArrayFromByteString "eeee")) 1)
       -- The token-carrying collateral input holds exactly its minimum UTxO
       -- value.
       minUTxOCollateral =

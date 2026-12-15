@@ -33,6 +33,7 @@ import Cardano.Api.Parser.Text qualified as Api
 import Cardano.Api.Plutus qualified as Script
 import Cardano.Api.Tx (Tx (ShelleyTx), toShelleyTxId)
 
+import Cardano.Base.Bytes (byteArrayFromByteString)
 import Cardano.Ledger.Address qualified as L
 import Cardano.Ledger.Alonzo.TxWits qualified as Alonzo
 import Cardano.Ledger.Api qualified as UnexportedLedger
@@ -1065,7 +1066,7 @@ genFundedMultiAssetTx era = do
   tokenQty <- Gen.integral (Range.linear 1 1_000_000)
   let fundingCoin = sendCoin + surplus
       policyId = L.PolicyID $ L.ScriptHash "1c14ee8e58fbcbd48dc7367c95a63fd1d937ba989820015db16ac7e5"
-      multiAsset = L.MultiAsset $ Map.singleton policyId (Map.singleton (Mary.AssetName "testtoken") tokenQty)
+      multiAsset = L.MultiAsset $ Map.singleton policyId (Map.singleton (Mary.AssetName (byteArrayFromByteString "testtoken")) tokenQty)
       ledgerTxIn = Api.toShelleyTxIn txIn
       fundingTxOut =
         Exp.obtainCommonConstraints era $
@@ -1214,7 +1215,7 @@ genNonAdaUnbalancedTx era = do
       sendValue =
         L.MaryValue sendCoin
           $ L.MultiAsset
-          $ Map.singleton policyId (Map.singleton (Mary.AssetName "testtoken") tokenQty)
+          $ Map.singleton policyId (Map.singleton (Mary.AssetName (byteArrayFromByteString "testtoken")) tokenQty)
       sendTxOut =
         Exp.obtainCommonConstraints era
           $ Exp.TxOut
@@ -1247,7 +1248,7 @@ genMinUTxOViolatingTx era = do
   changeAddr <- Api.toShelleyAddr <$> genAddressInEra sbe
   tokenQty <- Gen.integral (Range.linear 1 1_000_000)
   let policyId = L.PolicyID $ L.ScriptHash "1c14ee8e58fbcbd48dc7367c95a63fd1d937ba989820015db16ac7e5"
-      multiAsset = L.MultiAsset $ Map.singleton policyId (Map.singleton (Mary.AssetName "testtoken") tokenQty)
+      multiAsset = L.MultiAsset $ Map.singleton policyId (Map.singleton (Mary.AssetName (byteArrayFromByteString "testtoken")) tokenQty)
       -- UTxO has plenty of ADA and the same tokens
       fundingValue = L.MaryValue (L.Coin 5_000_000) multiAsset
       ledgerTxIn = Api.toShelleyTxIn txIn

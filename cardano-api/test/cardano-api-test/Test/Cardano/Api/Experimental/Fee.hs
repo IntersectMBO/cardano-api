@@ -38,6 +38,7 @@ import Cardano.Api.Experimental.Tx qualified as Exp
 import Cardano.Api.Ledger qualified as L
 import Cardano.Api.Monad.Error (failEitherWith)
 
+import Cardano.Base.Bytes (byteArrayFromByteString)
 import Cardano.Ledger.Alonzo.Scripts qualified as L (AsItem (..))
 import Cardano.Ledger.Alonzo.TxWits qualified as Alonzo
 import Cardano.Ledger.Api qualified as UnexportedLedger
@@ -349,7 +350,7 @@ genFundedMultiAssetTx era = do
   tokenQty <- Gen.integral (Range.linear 1 1_000_000)
   let fundingCoin = sendCoin + surplus
       policyId = L.PolicyID $ L.ScriptHash "1c14ee8e58fbcbd48dc7367c95a63fd1d937ba989820015db16ac7e5"
-      multiAsset = L.MultiAsset $ Map.singleton policyId (Map.singleton (Mary.AssetName "testtoken") tokenQty)
+      multiAsset = L.MultiAsset $ Map.singleton policyId (Map.singleton (Mary.AssetName (byteArrayFromByteString "testtoken")) tokenQty)
       ledgerTxIn = Api.toShelleyTxIn txIn
       fundingTxOut =
         Exp.obtainCommonConstraints era $
@@ -429,7 +430,7 @@ genNonAdaUnbalancedTx era = do
       sendValue =
         L.MaryValue sendCoin
           $ L.MultiAsset
-          $ Map.singleton policyId (Map.singleton (Mary.AssetName "testtoken") tokenQty)
+          $ Map.singleton policyId (Map.singleton (Mary.AssetName (byteArrayFromByteString "testtoken")) tokenQty)
       sendTxOut =
         Exp.obtainCommonConstraints era
           $ Exp.TxOut
@@ -461,7 +462,7 @@ genMinUTxOViolatingTx era = do
   changeAddr <- Api.toShelleyAddr <$> genAddressInEra sbe
   tokenQty <- Gen.integral (Range.linear 1 1_000_000)
   let policyId = L.PolicyID $ L.ScriptHash "1c14ee8e58fbcbd48dc7367c95a63fd1d937ba989820015db16ac7e5"
-      multiAsset = L.MultiAsset $ Map.singleton policyId (Map.singleton (Mary.AssetName "testtoken") tokenQty)
+      multiAsset = L.MultiAsset $ Map.singleton policyId (Map.singleton (Mary.AssetName (byteArrayFromByteString "testtoken")) tokenQty)
       -- UTxO has plenty of ADA and the same tokens
       fundingValue = L.MaryValue (L.Coin 5_000_000) multiAsset
       ledgerTxIn = Api.toShelleyTxIn txIn
@@ -670,7 +671,7 @@ genAutoBalanceZeroAdaNegativeAssetsTx era = do
   changeAddr <- genAddressInEra sbe
   coin <- L.Coin <$> Gen.integral (Range.linear 2_000_000 10_000_000)
   let policyId = L.PolicyID $ L.ScriptHash "1c14ee8e58fbcbd48dc7367c95a63fd1d937ba989820015db16ac7e5"
-      multiAsset = L.MultiAsset $ Map.singleton policyId (Map.singleton (Mary.AssetName "testtoken") 3)
+      multiAsset = L.MultiAsset $ Map.singleton policyId (Map.singleton (Mary.AssetName (byteArrayFromByteString "testtoken")) 3)
       ledgerTxIn = Api.toShelleyTxIn txIn
       shelleyAddr = Api.toShelleyAddr addr
       fundingTxOut =
@@ -1139,7 +1140,7 @@ prop_estimateBalancedTxBody_keeps_native_assets_in_change = H.propertyOnce $ do
           (L.KeyHashObj $ L.KeyHash "1c14ee8e58fbcbd48dc7367c95a63fd1d937ba989820015db16ac7e5")
           L.StakeRefNull
       policy = L.PolicyID $ L.ScriptHash "1c14ee8e58fbcbd48dc7367c95a63fd1d937ba989820015db16ac7e5"
-      tokens n = L.MultiAsset $ fromList [(policy, fromList [(Mary.AssetName "testtoken", n)])]
+      tokens n = L.MultiAsset $ fromList [(policy, fromList [(Mary.AssetName (byteArrayFromByteString "testtoken"), n)])]
       explicitOut = Exp.TxOut $ L.mkBasicTxOut addr (L.MaryValue (L.Coin 10_000_000) (tokens 3))
       txBodyContent =
         Exp.defaultTxBodyContent
@@ -1188,7 +1189,7 @@ prop_estimateBalancedTxBody_fails_on_undeclared_native_assets = H.propertyOnce $
           (L.KeyHashObj $ L.KeyHash "1c14ee8e58fbcbd48dc7367c95a63fd1d937ba989820015db16ac7e5")
           L.StakeRefNull
       policy = L.PolicyID $ L.ScriptHash "1c14ee8e58fbcbd48dc7367c95a63fd1d937ba989820015db16ac7e5"
-      tokens n = L.MultiAsset $ fromList [(policy, fromList [(Mary.AssetName "testtoken", n)])]
+      tokens n = L.MultiAsset $ fromList [(policy, fromList [(Mary.AssetName (byteArrayFromByteString "testtoken"), n)])]
       explicitOut = Exp.TxOut $ L.mkBasicTxOut addr (L.MaryValue (L.Coin 10_000_000) (tokens 3))
       txBodyContent =
         Exp.defaultTxBodyContent
