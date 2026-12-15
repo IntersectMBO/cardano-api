@@ -83,6 +83,7 @@ import Cardano.Api.Plutus.Internal.Script
 import Cardano.Api.Serialise.Raw
 import Cardano.Api.Serialise.SerialiseUsing
 
+import Cardano.Base.Bytes (byteArrayFromByteString, byteArrayToByteString)
 import Cardano.Chain.Common qualified as Byron
 import Cardano.Ledger.Allegra.Core qualified as L
 import Cardano.Ledger.Coin qualified as L
@@ -100,7 +101,6 @@ import Data.Aeson.Types qualified as Aeson
 import Data.Bifunctor (bimap, first)
 import Data.ByteString (ByteString)
 import Data.ByteString qualified as BS
-import Data.ByteString.Short qualified as Short
 import Data.Data (Data)
 import Data.List qualified as List
 import Data.Map.Merge.Strict qualified as Map
@@ -338,7 +338,7 @@ toMaryValue v =
   toMaryPolicyID (PolicyId sh) = Mary.PolicyID (toShelleyScriptHash sh)
 
   toMaryAssetName :: AssetName -> Mary.AssetName
-  toMaryAssetName (UnsafeAssetName n) = Mary.AssetName $ Short.toShort n
+  toMaryAssetName (UnsafeAssetName n) = Mary.AssetName $ byteArrayFromByteString n
 
 toLedgerValue :: MaryEraOnwards era -> Value -> L.Value (ShelleyLedgerEra era)
 toLedgerValue w = maryEraOnwardsConstraints w toMaryValue
@@ -368,7 +368,7 @@ fromMaryPolicyID :: Mary.PolicyID -> PolicyId
 fromMaryPolicyID (Mary.PolicyID sh) = PolicyId (fromShelleyScriptHash sh)
 
 fromMaryAssetName :: Mary.AssetName -> AssetName
-fromMaryAssetName (Mary.AssetName n) = UnsafeAssetName $ Short.fromShort n
+fromMaryAssetName (Mary.AssetName n) = UnsafeAssetName $ byteArrayToByteString n
 
 -- | Calculate cost of making a UTxO entry for a given 'Value' and
 -- mininimum UTxO value derived from the 'ProtocolParameters'
