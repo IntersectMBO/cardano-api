@@ -54,6 +54,10 @@
   (breaking)
   [PR 1351](https://github.com/intersectmbo/cardano-api/pull/1351)
 
+- Require cardano-api 11.13 or newer.
+  (breaking)
+  [PR 1440](https://github.com/intersectmbo/cardano-api/pull/1440)
+
 ## 11.5.0.0 -- 2026-10-07
 
 - The IPv4 address of a stake pool relay is no longer byte-reversed in the stake pool registration certificates of transactions returned over gRPC; this is fixed by requiring cardano-ledger-binary 1.9.1.0 (IntersectMBO/cardano-cli#1442).

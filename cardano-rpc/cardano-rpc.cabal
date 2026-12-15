@@ -105,7 +105,7 @@ library
     base,
     base16-bytestring,
     bytestring,
-    cardano-api >=11.7,
+    cardano-api >=11.13,
     cardano-binary,
     cardano-crypto,
     cardano-crypto-class,
