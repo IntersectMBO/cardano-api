@@ -3,4 +3,4 @@ pr: 1438
 kind:
   - breaking
 description: |
-  Build against ouroboros-network 3.0.0.0, cardano-diffusion 2.0.0.0, cardano-ledger-api 1.16 and cardano-protocol 0.3.
+  Build against cardano-config 3.0, ouroboros-consensus 5.5, ouroboros-network 3.0.0.0, cardano-diffusion 2.0.0.0, cardano-ledger-api 1.16 and cardano-protocol 0.3.
