@@ -3,4 +3,4 @@ pr: 1438
 kind:
   - maintenance
 description: |
-  Build against cardano-ledger-api 1.16.
+  Build against cardano-ledger-api 1.16 and cardano-base 0.1.8.
