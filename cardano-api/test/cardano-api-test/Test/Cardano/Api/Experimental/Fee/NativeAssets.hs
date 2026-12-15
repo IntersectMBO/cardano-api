@@ -26,6 +26,7 @@ where
 import Cardano.Api (ada)
 import Cardano.Api.Ledger qualified as L
 
+import Cardano.Base.Bytes (byteArrayFromByteString)
 import Cardano.Ledger.Hashes qualified as L (ScriptHash (..))
 import Cardano.Ledger.Mary.Value qualified as Mary
 
@@ -125,4 +126,4 @@ testTokens quantity =
     $ L.MultiAsset
     $ Map.singleton
       (L.PolicyID $ L.ScriptHash "1c14ee8e58fbcbd48dc7367c95a63fd1d937ba989820015db16ac7e5")
-      (Map.singleton (Mary.AssetName "nested") quantity)
+      (Map.singleton (Mary.AssetName (byteArrayFromByteString "nested")) quantity)
