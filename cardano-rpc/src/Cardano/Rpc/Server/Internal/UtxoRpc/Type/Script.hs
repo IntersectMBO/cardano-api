@@ -28,6 +28,7 @@ import Cardano.Api.Serialise.Raw
 import Cardano.Rpc.Proto.Api.UtxoRpc.Query qualified as U5c
 import Cardano.Rpc.Proto.Api.UtxoRpc.Query qualified as UtxoRpc
 
+import Cardano.Base.Bytes (byteArrayToByteString)
 import Cardano.Ledger.Allegra.Scripts qualified as L
 import Cardano.Ledger.Alonzo.Scripts qualified as L
   ( AlonzoScript (NativeScript, PlutusScript)
@@ -41,7 +42,6 @@ import Cardano.Ledger.Shelley.Scripts qualified as L
 
 import RIO
 
-import Data.ByteString.Short qualified as SBS
 import Data.ProtoLens (defMessage)
 import Network.GRPC.Spec
 
@@ -178,7 +178,7 @@ alonzoScriptToUtxoRpcScript sbe = \case
 -- field. This is a pure projection of the script bytes: no CBOR decoding involved.
 plutusScriptToUtxoRpcScript :: L.AlonzoEraScript era => L.PlutusScript era -> Proto UtxoRpc.Script
 plutusScriptToUtxoRpcScript plutusScript = do
-  let bytes = SBS.fromShort . L.unPlutusBinary $ L.plutusScriptBinary plutusScript
+  let bytes = byteArrayToByteString . L.unPlutusBinary $ L.plutusScriptBinary plutusScript
   case L.plutusScriptLanguage plutusScript of
     L.PlutusV1 -> defMessage & U5c.plutusV1 .~ bytes
     L.PlutusV2 -> defMessage & U5c.plutusV2 .~ bytes

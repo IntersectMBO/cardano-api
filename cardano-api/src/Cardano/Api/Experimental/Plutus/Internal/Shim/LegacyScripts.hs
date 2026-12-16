@@ -44,6 +44,7 @@ import Cardano.Api.Tx.Internal.BuildTxWith
 import Cardano.Api.Tx.Internal.TxIn
 import Cardano.Api.Value.Internal qualified as Old
 
+import Cardano.Base.Bytes (byteArrayFromShortByteString)
 import Cardano.Binary qualified as CBOR
 import Cardano.Ledger.Alonzo.Scripts qualified as L
 import Cardano.Ledger.BaseTypes (Version)
@@ -174,7 +175,7 @@ toNewPlutusScriptWitness
        )
 toNewPlutusScriptWitness eon w langInEra l (Old.PScript (Old.PlutusScriptSerialised scriptShortBs)) scriptRedeemer execUnits datum = do
   let protocolVersion = getVersion eon
-      plutusScript = L.Plutus $ L.PlutusBinary scriptShortBs
+      plutusScript = L.Plutus $ L.PlutusBinary (byteArrayFromShortByteString scriptShortBs)
       plutusScriptRunnable =
         L.decodePlutusRunnable @(Old.ToLedgerPlutusLanguage lang) protocolVersion plutusScript
 

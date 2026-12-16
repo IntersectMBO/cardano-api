@@ -32,6 +32,7 @@ import Cardano.Api.Plutus
 import Cardano.Api.Tx (fromShelleyTxIn)
 import Cardano.Api.Value (fromMaryPolicyID, multiAssetToPolicyAssets)
 
+import Cardano.Base.Bytes (byteArrayFromShortByteString)
 import Cardano.Ledger.Alonzo.Tx qualified as Alonzo (ScriptIntegrity (..), hashScriptIntegrity)
 import Cardano.Ledger.Alonzo.TxAuxData qualified as L (mkAlonzoTxAuxData)
 import Cardano.Ledger.Api qualified as UnexportedLedger
@@ -392,7 +393,9 @@ prop_view_witness_scripts = H.property $ do
       -- These bytes are not a Plutus program.
       badBytes = SBS.pack [0x01, 0x02, 0x03]
   badPlutusScript <-
-    H.evalMaybe $ L.mkPlutusScript (Plutus.Plutus @Plutus.PlutusV3 (Plutus.PlutusBinary badBytes))
+    H.evalMaybe $
+      L.mkPlutusScript
+        (Plutus.Plutus @Plutus.PlutusV3 (Plutus.PlutusBinary (byteArrayFromShortByteString badBytes)))
   let badScript = L.fromPlutusScript badPlutusScript
       scripts = [nativeScript, plutusScript, badScript]
       tx =
@@ -416,7 +419,9 @@ prop_view_decoded_bad_plutus_conway :: Property
 prop_view_decoded_bad_plutus_conway = H.propertyOnce $ do
   let badBytes = SBS.pack [0x01, 0x02, 0x03]
   badPlutusScript <-
-    H.evalMaybe $ L.mkPlutusScript (Plutus.Plutus @Plutus.PlutusV3 (Plutus.PlutusBinary badBytes))
+    H.evalMaybe $
+      L.mkPlutusScript
+        (Plutus.Plutus @Plutus.PlutusV3 (Plutus.PlutusBinary (byteArrayFromShortByteString badBytes)))
   let badScript :: L.Script (Exp.LedgerEra Exp.ConwayEra)
       badScript = L.fromPlutusScript badPlutusScript
       tx =
@@ -433,7 +438,9 @@ prop_view_decoded_bad_plutus_dijkstra :: Property
 prop_view_decoded_bad_plutus_dijkstra = H.propertyOnce $ do
   let badBytes = SBS.pack [0x01, 0x02, 0x03]
   badPlutusScript <-
-    H.evalMaybe $ L.mkPlutusScript (Plutus.Plutus @Plutus.PlutusV4 (Plutus.PlutusBinary badBytes))
+    H.evalMaybe $
+      L.mkPlutusScript
+        (Plutus.Plutus @Plutus.PlutusV4 (Plutus.PlutusBinary (byteArrayFromShortByteString badBytes)))
   let badScript :: L.Script (Exp.LedgerEra Exp.DijkstraEra)
       badScript = L.fromPlutusScript badPlutusScript
       tx =
@@ -450,7 +457,9 @@ prop_view_aux_plutus_scripts = H.propertyOnce $ do
   -- Auxiliary scripts are not deserialised, so any bytes do.
   let bytes = SBS.pack [0x01, 0x02, 0x03]
   plutusScript <-
-    H.evalMaybe $ L.mkPlutusScript (Plutus.Plutus @Plutus.PlutusV3 (Plutus.PlutusBinary bytes))
+    H.evalMaybe $
+      L.mkPlutusScript
+        (Plutus.Plutus @Plutus.PlutusV3 (Plutus.PlutusBinary (byteArrayFromShortByteString bytes)))
   let auxData :: L.TxAuxData (Exp.LedgerEra Exp.ConwayEra)
       auxData = L.mkAlonzoTxAuxData mempty [L.fromPlutusScript plutusScript]
       tx = L.mkBasicTx L.mkBasicTxBody & L.auxDataTxL .~ L.SJust auxData

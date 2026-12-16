@@ -14,6 +14,7 @@
 {-# LANGUAGE TypeFamilies #-}
 {-# LANGUAGE TypeOperators #-}
 {-# LANGUAGE UndecidableInstances #-}
+{-# LANGUAGE ViewPatterns #-}
 
 module Cardano.Api.Plutus.Internal.Script
   ( -- * Languages
@@ -140,6 +141,7 @@ import Cardano.Api.Serialise.SerialiseUsing
 import Cardano.Api.Serialise.TextEnvelope.Internal
 import Cardano.Api.Tx.Internal.TxIn
 
+import Cardano.Base.Bytes (byteArrayFromShortByteString, byteArrayToShortByteString)
 import Cardano.Binary qualified as CBOR
 import Cardano.Crypto.Hash.Class qualified as Crypto
 import Cardano.Ledger.Allegra.Scripts qualified as Allegra
@@ -1014,7 +1016,10 @@ fromAlonzoExUnits Alonzo.ExUnits{Alonzo.exUnitsSteps, Alonzo.exUnitsMem} =
 
 {-# DEPRECATED PlutusScriptBinary "Use Plutus.Plutus (Plutus.PlutusBinary script) instead" #-}
 pattern PlutusScriptBinary :: Plutus.PlutusLanguage l => ShortByteString -> Plutus.Plutus l
-pattern PlutusScriptBinary script = Plutus.Plutus (Plutus.PlutusBinary script)
+pattern PlutusScriptBinary script <-
+  Plutus.Plutus (Plutus.PlutusBinary (byteArrayToShortByteString -> script))
+ where
+  PlutusScriptBinary script = Plutus.Plutus (Plutus.PlutusBinary (byteArrayFromShortByteString script))
 
 {-# COMPLETE PlutusScriptBinary #-}
 
@@ -1078,28 +1083,28 @@ hashScript (PlutusScript PlutusScriptV1 (PlutusScriptSerialised script)) =
     . Alonzo.PlutusScript
     . Alonzo.AlonzoPlutusV1
     . Plutus.Plutus
-    $ Plutus.PlutusBinary script
+    $ Plutus.PlutusBinary (byteArrayFromShortByteString script)
 hashScript (PlutusScript PlutusScriptV2 (PlutusScriptSerialised script)) =
   ScriptHash
     . Ledger.hashScript @(ShelleyLedgerEra BabbageEra)
     . Alonzo.PlutusScript
     . Babbage.BabbagePlutusV2
     . Plutus.Plutus
-    $ Plutus.PlutusBinary script
+    $ Plutus.PlutusBinary (byteArrayFromShortByteString script)
 hashScript (PlutusScript PlutusScriptV3 (PlutusScriptSerialised script)) =
   ScriptHash
     . Ledger.hashScript @(ShelleyLedgerEra ConwayEra)
     . Alonzo.PlutusScript
     . Conway.ConwayPlutusV3
     . Plutus.Plutus
-    $ Plutus.PlutusBinary script
+    $ Plutus.PlutusBinary (byteArrayFromShortByteString script)
 hashScript (PlutusScript PlutusScriptV4 (PlutusScriptSerialised script)) =
   ScriptHash
     . Ledger.hashScript @(ShelleyLedgerEra DijkstraEra)
     . Alonzo.PlutusScript
     . Dijkstra.DijkstraPlutusV4
     . Plutus.Plutus
-    $ Plutus.PlutusBinary script
+    $ Plutus.PlutusBinary (byteArrayFromShortByteString script)
 
 toShelleyScriptHash :: ScriptHash -> Ledger.ScriptHash
 toShelleyScriptHash (ScriptHash h) = h
@@ -1192,23 +1197,38 @@ class ToAlonzoScript lang era where
 
 instance ToAlonzoScript PlutusScriptV1 BabbageEra where
   toLedgerScript (PlutusScriptSerialised bytes) =
-    Conway.PlutusScript $ Conway.BabbagePlutusV1 $ Plutus.Plutus $ Plutus.PlutusBinary bytes
+    Conway.PlutusScript
+      $ Conway.BabbagePlutusV1
+      $ Plutus.Plutus
+      $ Plutus.PlutusBinary (byteArrayFromShortByteString bytes)
 
 instance ToAlonzoScript PlutusScriptV2 BabbageEra where
   toLedgerScript (PlutusScriptSerialised bytes) =
-    Conway.PlutusScript $ Conway.BabbagePlutusV2 $ Plutus.Plutus $ Plutus.PlutusBinary bytes
+    Conway.PlutusScript
+      $ Conway.BabbagePlutusV2
+      $ Plutus.Plutus
+      $ Plutus.PlutusBinary (byteArrayFromShortByteString bytes)
 
 instance ToAlonzoScript PlutusScriptV1 ConwayEra where
   toLedgerScript (PlutusScriptSerialised bytes) =
-    Conway.PlutusScript $ Conway.ConwayPlutusV1 $ Plutus.Plutus $ Plutus.PlutusBinary bytes
+    Conway.PlutusScript
+      $ Conway.ConwayPlutusV1
+      $ Plutus.Plutus
+      $ Plutus.PlutusBinary (byteArrayFromShortByteString bytes)
 
 instance ToAlonzoScript PlutusScriptV2 ConwayEra where
   toLedgerScript (PlutusScriptSerialised bytes) =
-    Conway.PlutusScript $ Conway.ConwayPlutusV2 $ Plutus.Plutus $ Plutus.PlutusBinary bytes
+    Conway.PlutusScript
+      $ Conway.ConwayPlutusV2
+      $ Plutus.Plutus
+      $ Plutus.PlutusBinary (byteArrayFromShortByteString bytes)
 
 instance ToAlonzoScript PlutusScriptV3 ConwayEra where
   toLedgerScript (PlutusScriptSerialised bytes) =
-    Conway.PlutusScript $ Conway.ConwayPlutusV3 $ Plutus.Plutus $ Plutus.PlutusBinary bytes
+    Conway.PlutusScript
+      $ Conway.ConwayPlutusV3
+      $ Plutus.Plutus
+      $ Plutus.PlutusBinary (byteArrayFromShortByteString bytes)
 
 -- | An example Plutus script that always succeeds, irrespective of inputs.
 --
@@ -1294,14 +1314,17 @@ toShelleyScript
     ) =
     case langInEra of
       PlutusScriptV1InAlonzo ->
-        Alonzo.PlutusScript . Alonzo.AlonzoPlutusV1 . Plutus.Plutus $ Plutus.PlutusBinary script
+        Alonzo.PlutusScript . Alonzo.AlonzoPlutusV1 . Plutus.Plutus $
+          Plutus.PlutusBinary (byteArrayFromShortByteString script)
       PlutusScriptV1InBabbage ->
-        Alonzo.PlutusScript . Babbage.BabbagePlutusV1 . Plutus.Plutus $ Plutus.PlutusBinary script
+        Alonzo.PlutusScript . Babbage.BabbagePlutusV1 . Plutus.Plutus $
+          Plutus.PlutusBinary (byteArrayFromShortByteString script)
       PlutusScriptV1InConway ->
-        Alonzo.PlutusScript . Conway.ConwayPlutusV1 . Plutus.Plutus $ Plutus.PlutusBinary script
+        Alonzo.PlutusScript . Conway.ConwayPlutusV1 . Plutus.Plutus $
+          Plutus.PlutusBinary (byteArrayFromShortByteString script)
       PlutusScriptV1InDijkstra ->
         Alonzo.PlutusScript . Dijkstra.DijkstraPlutusV1 . Plutus.Plutus $
-          Plutus.PlutusBinary script
+          Plutus.PlutusBinary (byteArrayFromShortByteString script)
 toShelleyScript
   ( ScriptInEra
       langInEra
@@ -1312,12 +1335,14 @@ toShelleyScript
     ) =
     case langInEra of
       PlutusScriptV2InBabbage ->
-        Alonzo.PlutusScript . Babbage.BabbagePlutusV2 . Plutus.Plutus $ Plutus.PlutusBinary script
+        Alonzo.PlutusScript . Babbage.BabbagePlutusV2 . Plutus.Plutus $
+          Plutus.PlutusBinary (byteArrayFromShortByteString script)
       PlutusScriptV2InConway ->
-        Alonzo.PlutusScript . Conway.ConwayPlutusV2 . Plutus.Plutus $ Plutus.PlutusBinary script
+        Alonzo.PlutusScript . Conway.ConwayPlutusV2 . Plutus.Plutus $
+          Plutus.PlutusBinary (byteArrayFromShortByteString script)
       PlutusScriptV2InDijkstra ->
         Alonzo.PlutusScript . Dijkstra.DijkstraPlutusV2 . Plutus.Plutus $
-          Plutus.PlutusBinary script
+          Plutus.PlutusBinary (byteArrayFromShortByteString script)
 toShelleyScript
   ( ScriptInEra
       langInEra
@@ -1328,10 +1353,11 @@ toShelleyScript
     ) =
     case langInEra of
       PlutusScriptV3InConway ->
-        Alonzo.PlutusScript . Conway.ConwayPlutusV3 . Plutus.Plutus $ Plutus.PlutusBinary script
+        Alonzo.PlutusScript . Conway.ConwayPlutusV3 . Plutus.Plutus $
+          Plutus.PlutusBinary (byteArrayFromShortByteString script)
       PlutusScriptV3InDijkstra ->
         Alonzo.PlutusScript . Dijkstra.DijkstraPlutusV3 . Plutus.Plutus $
-          Plutus.PlutusBinary script
+          Plutus.PlutusBinary (byteArrayFromShortByteString script)
 toShelleyScript
   ( ScriptInEra
       langInEra
@@ -1343,7 +1369,7 @@ toShelleyScript
     case langInEra of
       PlutusScriptV4InDijkstra ->
         Alonzo.PlutusScript . Dijkstra.DijkstraPlutusV4 . Plutus.Plutus $
-          Plutus.PlutusBinary script
+          Plutus.PlutusBinary (byteArrayFromShortByteString script)
 
 fromShelleyBasedScript
   :: ShelleyBasedEra era
