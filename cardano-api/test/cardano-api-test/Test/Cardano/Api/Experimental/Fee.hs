@@ -46,7 +46,6 @@ import Cardano.Ledger.Coin qualified as L
 import Cardano.Ledger.Core qualified as L
 import Cardano.Ledger.Dijkstra.TxBody qualified as Dijkstra
 import Cardano.Ledger.Keys (coerceKeyRole)
-import Cardano.Ledger.Mary.Value qualified as Mary
 import Cardano.Ledger.Plutus.Language qualified as Plutus
 import Cardano.Ledger.Tools qualified as L (calcMinFeeTx)
 import Cardano.Slotting.EpochInfo qualified as Slotting
@@ -96,6 +95,7 @@ import Test.Cardano.Api.Experimental.Fee.Gen.Guard
   )
 import Test.Cardano.Api.Experimental.Fee.NativeAssets qualified as NativeAssets
 import Test.Cardano.Api.Transaction.Fixtures (mkTxIn)
+import Test.Cardano.Ledger.Mary.Arbitrary (mkAssetNamePartial)
 
 import Hedgehog (Gen, Property, (===))
 import Hedgehog qualified as H
@@ -354,7 +354,7 @@ genFundedMultiAssetTx era = do
         L.MultiAsset $
           Map.singleton
             policyId
-            (Map.singleton (Mary.AssetName (byteArrayFromByteString "testtoken")) tokenQty)
+            (Map.singleton (mkAssetNamePartial (byteArrayFromByteString "testtoken")) tokenQty)
       ledgerTxIn = Api.toShelleyTxIn txIn
       fundingTxOut =
         Exp.obtainCommonConstraints era $
@@ -436,7 +436,7 @@ genNonAdaUnbalancedTx era = do
           $ L.MultiAsset
           $ Map.singleton
             policyId
-            (Map.singleton (Mary.AssetName (byteArrayFromByteString "testtoken")) tokenQty)
+            (Map.singleton (mkAssetNamePartial (byteArrayFromByteString "testtoken")) tokenQty)
       sendTxOut =
         Exp.obtainCommonConstraints era
           $ Exp.TxOut
@@ -472,7 +472,7 @@ genMinUTxOViolatingTx era = do
         L.MultiAsset $
           Map.singleton
             policyId
-            (Map.singleton (Mary.AssetName (byteArrayFromByteString "testtoken")) tokenQty)
+            (Map.singleton (mkAssetNamePartial (byteArrayFromByteString "testtoken")) tokenQty)
       -- UTxO has plenty of ADA and the same tokens
       fundingValue = L.MaryValue (L.Coin 5_000_000) multiAsset
       ledgerTxIn = Api.toShelleyTxIn txIn
@@ -683,7 +683,9 @@ genAutoBalanceZeroAdaNegativeAssetsTx era = do
   let policyId = L.PolicyID $ L.ScriptHash "1c14ee8e58fbcbd48dc7367c95a63fd1d937ba989820015db16ac7e5"
       multiAsset =
         L.MultiAsset $
-          Map.singleton policyId (Map.singleton (Mary.AssetName (byteArrayFromByteString "testtoken")) 3)
+          Map.singleton
+            policyId
+            (Map.singleton (mkAssetNamePartial (byteArrayFromByteString "testtoken")) 3)
       ledgerTxIn = Api.toShelleyTxIn txIn
       shelleyAddr = Api.toShelleyAddr addr
       fundingTxOut =
@@ -1154,7 +1156,8 @@ prop_estimateBalancedTxBody_keeps_native_assets_in_change = H.propertyOnce $ do
       policy = L.PolicyID $ L.ScriptHash "1c14ee8e58fbcbd48dc7367c95a63fd1d937ba989820015db16ac7e5"
       tokens n =
         L.MultiAsset $
-          fromList [(policy, fromList [(Mary.AssetName (byteArrayFromByteString "testtoken"), n)])]
+          fromList
+            [(policy, fromList [(mkAssetNamePartial (byteArrayFromByteString "testtoken"), n)])]
       explicitOut = Exp.TxOut $ L.mkBasicTxOut addr (L.MaryValue (L.Coin 10_000_000) (tokens 3))
       txBodyContent =
         Exp.defaultTxBodyContent
@@ -1205,7 +1208,8 @@ prop_estimateBalancedTxBody_fails_on_undeclared_native_assets = H.propertyOnce $
       policy = L.PolicyID $ L.ScriptHash "1c14ee8e58fbcbd48dc7367c95a63fd1d937ba989820015db16ac7e5"
       tokens n =
         L.MultiAsset $
-          fromList [(policy, fromList [(Mary.AssetName (byteArrayFromByteString "testtoken"), n)])]
+          fromList
+            [(policy, fromList [(mkAssetNamePartial (byteArrayFromByteString "testtoken"), n)])]
       explicitOut = Exp.TxOut $ L.mkBasicTxOut addr (L.MaryValue (L.Coin 10_000_000) (tokens 3))
       txBodyContent =
         Exp.defaultTxBodyContent

@@ -18,7 +18,8 @@ module Cardano.Api.Value.Internal
   , PolicyId (..)
   , parsePolicyId
   , scriptPolicyId
-  , AssetName (..)
+  , AssetName
+  , mkAssetName
   , parseAssetName
   , AssetId (..)
   , parseAssetId
@@ -83,7 +84,7 @@ import Cardano.Api.Plutus.Internal.Script
 import Cardano.Api.Serialise.Raw
 import Cardano.Api.Serialise.SerialiseUsing
 
-import Cardano.Base.Bytes (byteArrayFromByteString, byteArrayToByteString)
+import Cardano.Base.Bytes (byteArrayFromByteString)
 import Cardano.Chain.Common qualified as Byron
 import Cardano.Ledger.Allegra.Core qualified as L
 import Cardano.Ledger.Coin qualified as L
@@ -100,7 +101,6 @@ import Data.Aeson.Types (ToJSONKey)
 import Data.Aeson.Types qualified as Aeson
 import Data.Bifunctor (bimap, first)
 import Data.ByteString (ByteString)
-import Data.ByteString qualified as BS
 import Data.Data (Data)
 import Data.List qualified as List
 import Data.Map.Merge.Strict qualified as Map
@@ -171,12 +171,19 @@ parsePolicyId = PolicyId <$> parseScriptHash
 scriptPolicyId :: Script lang -> PolicyId
 scriptPolicyId = PolicyId . hashScript
 
-newtype AssetName = UnsafeAssetName ByteString
+-- | An asset name of at most 32 bytes, so it always converts to the ledger's.
+newtype AssetName = AssetName Mary.AssetName
   deriving stock (Eq, Ord)
-  deriving newtype Show
   deriving
     (ToJSON, FromJSON, ToJSONKey, FromJSONKey)
     via UsingRawBytesHex AssetName
+
+instance Show AssetName where
+  showsPrec d = showsPrec d . serialiseToRawBytes
+
+-- | Fails for names longer than 32 bytes.
+mkAssetName :: MonadFail m => ByteString -> m AssetName
+mkAssetName = fmap AssetName . Mary.mkAssetName . byteArrayFromByteString
 
 -- | Asset name parser.
 parseAssetName :: P.Parser AssetName
@@ -187,14 +194,16 @@ instance HasTypeProxy AssetName where
   proxyToAsType _ = AsAssetName
 
 instance SerialiseAsRawBytes AssetName where
-  serialiseToRawBytes (UnsafeAssetName bs) = bs
-  deserialiseFromRawBytes AsAssetName bs
-    | BS.length bs <= 32 = Right (UnsafeAssetName bs)
-    | otherwise =
-        Left
+  serialiseToRawBytes (AssetName n) = Mary.assetNameToByteString n
+  deserialiseFromRawBytes AsAssetName bs =
+    maybe
+      ( Left
           $ SerialiseAsRawBytesError
           $ "Unable to deserialise AssetName (the bytestring should be no longer than 32 bytes long "
             <> "which corresponds to a hex representation of 64 characters)"
+      )
+      Right
+      $ mkAssetName bs
 
 data AssetId
   = AdaAssetId
@@ -250,7 +259,7 @@ parseAssetId =
 
   -- Parse a multi-asset ID that specifies a policy ID, but no asset name.
   parseAssetIdNoAssetName :: PolicyId -> P.Parser AssetId
-  parseAssetIdNoAssetName polId = pure $ AssetId polId (UnsafeAssetName "")
+  parseAssetIdNoAssetName polId = AssetId polId <$> mkAssetName ""
 
 {-# NOINLINE mergeAssetMaps #-} -- as per advice in Data.Map.Merge docs
 mergeAssetMaps
@@ -338,7 +347,7 @@ toMaryValue v =
   toMaryPolicyID (PolicyId sh) = Mary.PolicyID (toShelleyScriptHash sh)
 
   toMaryAssetName :: AssetName -> Mary.AssetName
-  toMaryAssetName (UnsafeAssetName n) = Mary.AssetName $ byteArrayFromByteString n
+  toMaryAssetName (AssetName n) = n
 
 toLedgerValue :: MaryEraOnwards era -> Value -> L.Value (ShelleyLedgerEra era)
 toLedgerValue w = maryEraOnwardsConstraints w toMaryValue
@@ -368,7 +377,7 @@ fromMaryPolicyID :: Mary.PolicyID -> PolicyId
 fromMaryPolicyID (Mary.PolicyID sh) = PolicyId (fromShelleyScriptHash sh)
 
 fromMaryAssetName :: Mary.AssetName -> AssetName
-fromMaryAssetName (Mary.AssetName n) = UnsafeAssetName $ byteArrayToByteString n
+fromMaryAssetName = AssetName
 
 -- | Calculate cost of making a UTxO entry for a given 'Value' and
 -- mininimum UTxO value derived from the 'ProtocolParameters'
@@ -527,7 +536,8 @@ renderPolicyId (PolicyId scriptHash) = serialiseToRawBytesHexText scriptHash
 
 renderAssetId :: AssetId -> Text
 renderAssetId AdaAssetId = "lovelace"
-renderAssetId (AssetId polId (UnsafeAssetName "")) = renderPolicyId polId
+renderAssetId (AssetId polId assetName)
+  | serialiseToRawBytes assetName == "" = renderPolicyId polId
 renderAssetId (AssetId polId assetName) =
   renderPolicyId polId <> "." <> serialiseToRawBytesHexText assetName
 

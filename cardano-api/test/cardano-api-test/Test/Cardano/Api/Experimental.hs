@@ -42,7 +42,6 @@ import Cardano.Ledger.Conway qualified as L
 import Cardano.Ledger.Core qualified as L
 import Cardano.Ledger.Dijkstra.Genesis (DijkstraGenesis (..))
 import Cardano.Ledger.Dijkstra.TxBody qualified as Dijkstra
-import Cardano.Ledger.Mary.Value qualified as Mary
 import Cardano.Ledger.Plutus.Language qualified as Plutus
 import Cardano.Slotting.EpochInfo qualified as Slotting
 import Cardano.Slotting.Slot qualified as Slotting
@@ -77,6 +76,8 @@ import Test.Gen.Cardano.Api.Typed
   , genTxIn
   , genTxWith
   )
+
+import Test.Cardano.Ledger.Mary.Arbitrary (mkAssetNamePartial)
 
 import Hedgehog (Gen, Property)
 import Hedgehog qualified as H
@@ -1070,7 +1071,7 @@ genFundedMultiAssetTx era = do
         L.MultiAsset $
           Map.singleton
             policyId
-            (Map.singleton (Mary.AssetName (byteArrayFromByteString "testtoken")) tokenQty)
+            (Map.singleton (mkAssetNamePartial (byteArrayFromByteString "testtoken")) tokenQty)
       ledgerTxIn = Api.toShelleyTxIn txIn
       fundingTxOut =
         Exp.obtainCommonConstraints era $
@@ -1221,7 +1222,7 @@ genNonAdaUnbalancedTx era = do
           $ L.MultiAsset
           $ Map.singleton
             policyId
-            (Map.singleton (Mary.AssetName (byteArrayFromByteString "testtoken")) tokenQty)
+            (Map.singleton (mkAssetNamePartial (byteArrayFromByteString "testtoken")) tokenQty)
       sendTxOut =
         Exp.obtainCommonConstraints era
           $ Exp.TxOut
@@ -1258,7 +1259,7 @@ genMinUTxOViolatingTx era = do
         L.MultiAsset $
           Map.singleton
             policyId
-            (Map.singleton (Mary.AssetName (byteArrayFromByteString "testtoken")) tokenQty)
+            (Map.singleton (mkAssetNamePartial (byteArrayFromByteString "testtoken")) tokenQty)
       -- UTxO has plenty of ADA and the same tokens
       fundingValue = L.MaryValue (L.Coin 5_000_000) multiAsset
       ledgerTxIn = Api.toShelleyTxIn txIn

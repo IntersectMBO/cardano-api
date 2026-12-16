@@ -1,0 +1,8 @@
+project: cardano-api
+pr: 0
+kind:
+  - breaking
+description: |
+  Build against cardano-ledger master, which only constructs an `AssetName` through `mkAssetName` (cardano-ledger#6355).
+  `AssetName` now wraps the ledger's `AssetName`, so converting a `Value` to a ledger value cannot fail.
+  The `UnsafeAssetName` constructor is gone: build an `AssetName` with the new `mkAssetName`, which fails for names longer than 32 bytes, and read its bytes with `serialiseToRawBytes`.
