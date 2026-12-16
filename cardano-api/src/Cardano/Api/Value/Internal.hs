@@ -537,9 +537,10 @@ renderPolicyId (PolicyId scriptHash) = serialiseToRawBytesHexText scriptHash
 renderAssetId :: AssetId -> Text
 renderAssetId AdaAssetId = "lovelace"
 renderAssetId (AssetId polId assetName)
-  | serialiseToRawBytes assetName == "" = renderPolicyId polId
-renderAssetId (AssetId polId assetName) =
-  renderPolicyId polId <> "." <> serialiseToRawBytesHexText assetName
+  | serialiseToRawBytes assetName == "" =
+      renderPolicyId polId
+  | otherwise =
+      renderPolicyId polId <> "." <> serialiseToRawBytesHexText assetName
 
 renderMultiAsset :: L.MultiAsset -> Text
 renderMultiAsset = renderValue . fromMultiAsset
