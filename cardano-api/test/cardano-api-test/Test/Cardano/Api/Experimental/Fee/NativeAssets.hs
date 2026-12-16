@@ -28,7 +28,6 @@ import Cardano.Api.Ledger qualified as L
 
 import Cardano.Base.Bytes (byteArrayFromByteString)
 import Cardano.Ledger.Hashes qualified as L (ScriptHash (..))
-import Cardano.Ledger.Mary.Value qualified as Mary
 
 import Data.Map.Strict qualified as Map
 
@@ -46,6 +45,7 @@ import Test.Cardano.Api.Experimental.Fee.Gen.SubTransaction
   , genAdaAmount
   , genSubTransactionBalanceTestData
   )
+import Test.Cardano.Ledger.Mary.Arbitrary (mkAssetNamePartial)
 
 import Hedgehog (Property)
 import Hedgehog qualified as H
@@ -126,4 +126,4 @@ testTokens quantity =
     $ L.MultiAsset
     $ Map.singleton
       (L.PolicyID $ L.ScriptHash "1c14ee8e58fbcbd48dc7367c95a63fd1d937ba989820015db16ac7e5")
-      (Map.singleton (Mary.AssetName (byteArrayFromByteString "nested")) quantity)
+      (Map.singleton (mkAssetNamePartial (byteArrayFromByteString "nested")) quantity)

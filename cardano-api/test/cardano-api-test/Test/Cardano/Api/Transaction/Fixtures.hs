@@ -27,7 +27,6 @@ import Cardano.Api.Parser.Text qualified as P
 import Cardano.Base.Bytes (byteArrayFromByteString)
 import Cardano.Ledger.Alonzo.Core qualified as L
 import Cardano.Ledger.Credential qualified as L
-import Cardano.Ledger.Mary.Value qualified as L
 
 import Control.Exception.Safe (throwString)
 import Control.Monad.Trans.Fail (errorFail)
@@ -40,6 +39,7 @@ import GHC.Stack
 import System.IO.Unsafe (unsafePerformIO)
 
 import Test.Cardano.Api.Orphans ()
+import Test.Cardano.Ledger.Mary.Arbitrary (mkAssetNamePartial)
 
 import Hedgehog (MonadTest)
 import Hedgehog qualified as H
@@ -105,7 +105,7 @@ mkUtxos beo mScriptHash = babbageEraOnwardsConstraints beo $ do
                   (L.Coin 4_000_000)
                   ( L.MultiAsset $
                       fromList
-                        [ (L.PolicyID scriptHash, [(L.AssetName (byteArrayFromByteString "eeee"), 1)])
+                        [ (L.PolicyID scriptHash, [(mkAssetNamePartial (byteArrayFromByteString "eeee"), 1)])
                         | scriptHash <- maybeToList mScriptHash
                         ]
                   )
@@ -158,7 +158,7 @@ mkTxOutput beo address coin mScriptHash = babbageEraOnwardsConstraints beo $ do
               coin
               ( L.MultiAsset $
                   fromList
-                    [ (L.PolicyID scriptHash, [(L.AssetName (byteArrayFromByteString "eeee"), 2)])
+                    [ (L.PolicyID scriptHash, [(mkAssetNamePartial (byteArrayFromByteString "eeee"), 2)])
                     | scriptHash <- maybeToList mScriptHash
                     ]
               )
