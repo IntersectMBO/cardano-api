@@ -201,7 +201,9 @@ prop_makeTransactionBodyAutoBalance_return_collateral_with_tokens_below_min_utxo
       tokenValue coin =
         L.MaryValue coin
           $ L.MultiAsset
-          $ Map.singleton (L.PolicyID ledgerScriptHash) (Map.singleton (Mary.AssetName (byteArrayFromByteString "eeee")) 1)
+          $ Map.singleton
+            (L.PolicyID ledgerScriptHash)
+            (Map.singleton (Mary.AssetName (byteArrayFromByteString "eeee")) 1)
       -- The token-carrying collateral input holds exactly its minimum UTxO
       -- value.
       minUTxOCollateral =

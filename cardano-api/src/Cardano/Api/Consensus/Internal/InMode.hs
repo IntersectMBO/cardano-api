@@ -121,23 +121,33 @@ fromConsensusLocalTxMonitorTx
   => Consensus.LocalTxMonitorTx block
   -> TxInMode
 fromConsensusLocalTxMonitorTx = \case
-  Consensus.HardForkLocalTxMonitorTx (Consensus.OneEraLocalTxMonitorTx (Z (Consensus.ByronLocalTxMonitorTx tx'))) ->
-    TxInByronSpecial tx'
-  Consensus.HardForkLocalTxMonitorTx (Consensus.OneEraLocalTxMonitorTx (S (Z (Consensus.ShelleyLocalTxMonitorTx tx')))) ->
-    TxInMode ShelleyBasedEraShelley (ShelleyTx ShelleyBasedEraShelley (Ledger.unwrapMempoolTx tx'))
-  Consensus.HardForkLocalTxMonitorTx (Consensus.OneEraLocalTxMonitorTx (S (S (Z (Consensus.ShelleyLocalTxMonitorTx tx'))))) ->
-    TxInMode ShelleyBasedEraAllegra (ShelleyTx ShelleyBasedEraAllegra (Ledger.unwrapMempoolTx tx'))
-  Consensus.HardForkLocalTxMonitorTx (Consensus.OneEraLocalTxMonitorTx (S (S (S (Z (Consensus.ShelleyLocalTxMonitorTx tx')))))) ->
-    TxInMode ShelleyBasedEraMary (ShelleyTx ShelleyBasedEraMary (Ledger.unwrapMempoolTx tx'))
-  Consensus.HardForkLocalTxMonitorTx (Consensus.OneEraLocalTxMonitorTx (S (S (S (S (Z (Consensus.ShelleyLocalTxMonitorTx tx'))))))) ->
-    TxInMode ShelleyBasedEraAlonzo (ShelleyTx ShelleyBasedEraAlonzo (Ledger.unwrapMempoolTx tx'))
-  Consensus.HardForkLocalTxMonitorTx (Consensus.OneEraLocalTxMonitorTx (S (S (S (S (S (Z (Consensus.ShelleyLocalTxMonitorTx tx')))))))) ->
-    TxInMode ShelleyBasedEraBabbage (ShelleyTx ShelleyBasedEraBabbage (Ledger.unwrapMempoolTx tx'))
-  Consensus.HardForkLocalTxMonitorTx (Consensus.OneEraLocalTxMonitorTx (S (S (S (S (S (S (Z (Consensus.ShelleyLocalTxMonitorTx tx'))))))))) ->
-    TxInMode ShelleyBasedEraConway (ShelleyTx ShelleyBasedEraConway (Ledger.unwrapMempoolTx tx'))
+  Consensus.HardForkLocalTxMonitorTx
+    (Consensus.OneEraLocalTxMonitorTx (Z (Consensus.ByronLocalTxMonitorTx tx'))) ->
+      TxInByronSpecial tx'
+  Consensus.HardForkLocalTxMonitorTx
+    (Consensus.OneEraLocalTxMonitorTx (S (Z (Consensus.ShelleyLocalTxMonitorTx tx')))) ->
+      TxInMode ShelleyBasedEraShelley (ShelleyTx ShelleyBasedEraShelley (Ledger.unwrapMempoolTx tx'))
+  Consensus.HardForkLocalTxMonitorTx
+    (Consensus.OneEraLocalTxMonitorTx (S (S (Z (Consensus.ShelleyLocalTxMonitorTx tx'))))) ->
+      TxInMode ShelleyBasedEraAllegra (ShelleyTx ShelleyBasedEraAllegra (Ledger.unwrapMempoolTx tx'))
+  Consensus.HardForkLocalTxMonitorTx
+    (Consensus.OneEraLocalTxMonitorTx (S (S (S (Z (Consensus.ShelleyLocalTxMonitorTx tx')))))) ->
+      TxInMode ShelleyBasedEraMary (ShelleyTx ShelleyBasedEraMary (Ledger.unwrapMempoolTx tx'))
+  Consensus.HardForkLocalTxMonitorTx
+    (Consensus.OneEraLocalTxMonitorTx (S (S (S (S (Z (Consensus.ShelleyLocalTxMonitorTx tx'))))))) ->
+      TxInMode ShelleyBasedEraAlonzo (ShelleyTx ShelleyBasedEraAlonzo (Ledger.unwrapMempoolTx tx'))
+  Consensus.HardForkLocalTxMonitorTx
+    (Consensus.OneEraLocalTxMonitorTx (S (S (S (S (S (Z (Consensus.ShelleyLocalTxMonitorTx tx')))))))) ->
+      TxInMode ShelleyBasedEraBabbage (ShelleyTx ShelleyBasedEraBabbage (Ledger.unwrapMempoolTx tx'))
+  Consensus.HardForkLocalTxMonitorTx
+    (Consensus.OneEraLocalTxMonitorTx (S (S (S (S (S (S (Z (Consensus.ShelleyLocalTxMonitorTx tx'))))))))) ->
+      TxInMode ShelleyBasedEraConway (ShelleyTx ShelleyBasedEraConway (Ledger.unwrapMempoolTx tx'))
   -- Dijkstra: the block form, phase-2 flag included, no mempool wrapper.
-  Consensus.HardForkLocalTxMonitorTx (Consensus.OneEraLocalTxMonitorTx (S (S (S (S (S (S (S (Z (Consensus.ShelleyLocalTxMonitorTx tx')))))))))) ->
-    TxInMode ShelleyBasedEraDijkstra (ShelleyTx ShelleyBasedEraDijkstra tx')
+  Consensus.HardForkLocalTxMonitorTx
+    ( Consensus.OneEraLocalTxMonitorTx
+        (S (S (S (S (S (S (S (Z (Consensus.ShelleyLocalTxMonitorTx tx')))))))))
+      ) ->
+      TxInMode ShelleyBasedEraDijkstra (ShelleyTx ShelleyBasedEraDijkstra tx')
 
 toConsensusGenTx
   :: ()
