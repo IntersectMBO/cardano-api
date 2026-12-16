@@ -168,4 +168,14 @@ jobs:
           # Belt and braces, scoped to this run's output directory so an
           # unrelated cardano-node is never touched.
           pkill -f 'cardano-node.*/tmp/demo-cluster' || true
+          # Nodes keep writing to db/ while they shut down, so wait for them to exit.
+          for _ in $(seq 30); do
+            pgrep -f '/tmp/demo-clust[e]r' >/dev/null || break
+            sleep 1
+          done
+          pkill -KILL -f '/tmp/demo-clust[e]r' || true
+          for _ in $(seq 5); do
+            pgrep -f '/tmp/demo-clust[e]r' >/dev/null || break
+            sleep 1
+          done
           rm -rf /tmp/demo-cluster
