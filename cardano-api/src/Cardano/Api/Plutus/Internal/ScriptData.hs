@@ -59,6 +59,7 @@ import Cardano.Api.Serialise.Raw
 import Cardano.Api.Serialise.SerialiseUsing
 import Cardano.Api.Tx.Internal.TxMetadata (pBytes, pSigned, parseAll)
 
+import Cardano.Base.Bytes (byteArrayFromByteString)
 import Cardano.Binary qualified as CBOR
 import Cardano.Crypto.Hash.Class qualified as Crypto
 import Cardano.Ledger.Alonzo qualified as L (AlonzoEra)
@@ -79,7 +80,6 @@ import Data.ByteString qualified as BS
 import Data.ByteString.Base16 qualified as Base16
 import Data.ByteString.Char8 qualified as BSC
 import Data.ByteString.Lazy.Char8 qualified as LBS
-import Data.ByteString.Short qualified as SB
 import Data.Char qualified as Char
 import Data.Data (Data)
 import Data.Either.Combinators
@@ -210,7 +210,7 @@ toAlonzoData =
     Plutus.binaryDataToData
     . first ScriptBytesError
     . Plutus.makeBinaryData
-    . SB.toShort
+    . byteArrayFromByteString
     . getOriginalScriptDataBytes
 
 fromAlonzoData :: Plutus.Data ledgerera -> HashableScriptData
