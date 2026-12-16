@@ -1197,38 +1197,38 @@ class ToAlonzoScript lang era where
 
 instance ToAlonzoScript PlutusScriptV1 BabbageEra where
   toLedgerScript (PlutusScriptSerialised bytes) =
-    Conway.PlutusScript $
-      Conway.BabbagePlutusV1 $
-        Plutus.Plutus $
-          Plutus.PlutusBinary (byteArrayFromShortByteString bytes)
+    Conway.PlutusScript
+      $ Conway.BabbagePlutusV1
+      $ Plutus.Plutus
+      $ Plutus.PlutusBinary (byteArrayFromShortByteString bytes)
 
 instance ToAlonzoScript PlutusScriptV2 BabbageEra where
   toLedgerScript (PlutusScriptSerialised bytes) =
-    Conway.PlutusScript $
-      Conway.BabbagePlutusV2 $
-        Plutus.Plutus $
-          Plutus.PlutusBinary (byteArrayFromShortByteString bytes)
+    Conway.PlutusScript
+      $ Conway.BabbagePlutusV2
+      $ Plutus.Plutus
+      $ Plutus.PlutusBinary (byteArrayFromShortByteString bytes)
 
 instance ToAlonzoScript PlutusScriptV1 ConwayEra where
   toLedgerScript (PlutusScriptSerialised bytes) =
-    Conway.PlutusScript $
-      Conway.ConwayPlutusV1 $
-        Plutus.Plutus $
-          Plutus.PlutusBinary (byteArrayFromShortByteString bytes)
+    Conway.PlutusScript
+      $ Conway.ConwayPlutusV1
+      $ Plutus.Plutus
+      $ Plutus.PlutusBinary (byteArrayFromShortByteString bytes)
 
 instance ToAlonzoScript PlutusScriptV2 ConwayEra where
   toLedgerScript (PlutusScriptSerialised bytes) =
-    Conway.PlutusScript $
-      Conway.ConwayPlutusV2 $
-        Plutus.Plutus $
-          Plutus.PlutusBinary (byteArrayFromShortByteString bytes)
+    Conway.PlutusScript
+      $ Conway.ConwayPlutusV2
+      $ Plutus.Plutus
+      $ Plutus.PlutusBinary (byteArrayFromShortByteString bytes)
 
 instance ToAlonzoScript PlutusScriptV3 ConwayEra where
   toLedgerScript (PlutusScriptSerialised bytes) =
-    Conway.PlutusScript $
-      Conway.ConwayPlutusV3 $
-        Plutus.Plutus $
-          Plutus.PlutusBinary (byteArrayFromShortByteString bytes)
+    Conway.PlutusScript
+      $ Conway.ConwayPlutusV3
+      $ Plutus.Plutus
+      $ Plutus.PlutusBinary (byteArrayFromShortByteString bytes)
 
 -- | An example Plutus script that always succeeds, irrespective of inputs.
 --
