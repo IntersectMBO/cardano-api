@@ -1,0 +1,6 @@
+project: cardano-rpc
+pr: 1441
+kind:
+  - maintenance
+description: |
+  Build against cardano-base 0.1.8.
