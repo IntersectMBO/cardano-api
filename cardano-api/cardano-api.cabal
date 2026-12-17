@@ -388,7 +388,7 @@ test-suite cardano-api-test
     cardano-ledger-conway,
     cardano-ledger-core:{cardano-ledger-core, testlib} >=1.23,
     cardano-ledger-dijkstra,
-    cardano-ledger-mary,
+    cardano-ledger-mary:testlib,
     cardano-ledger-shelley,
     cardano-protocol-tpraos,
     cardano-slotting,

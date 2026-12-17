@@ -8,7 +8,8 @@ module Cardano.Api.Value
   , PolicyId (..)
   , parsePolicyId
   , scriptPolicyId
-  , AssetName (..)
+  , AssetName
+  , mkAssetName
   , parseAssetName
   , AssetId (..)
   , parseAssetId
