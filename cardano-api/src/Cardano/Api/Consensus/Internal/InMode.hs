@@ -111,7 +111,7 @@ fromConsensusGenTx = \case
 -- | Convert a transaction served by the LocalTxMonitor mini protocol.
 --
 -- Before Dijkstra the node serves the submission form, which carries the
--- @is_valid@ flag, and the transaction is converted exactly as
+-- @is_valid@ flag from Alonzo on, and the transaction is converted exactly as
 -- 'fromConsensusGenTx' does. CIP-0167 removes the flag from the submission
 -- form, so from Dijkstra on the node serves the block form instead, which
 -- carries its phase-2 verdict: the resulting 'Tx' keeps the @is_valid@ flag.
