@@ -3,11 +3,11 @@
     "CHaP": {
       "flake": false,
       "locked": {
-        "lastModified": 1797026995,
-        "narHash": "sha256-pH/Wzy4gzSY+o+/oRmpprLbD9MxcswcowC5xINtsO0k=",
+        "lastModified": 1797470723,
+        "narHash": "sha256-oPOEVkrqe1kssf8NHuVuqDc0EAcB8tXZIHXeIsdCnbs=",
         "owner": "intersectmbo",
         "repo": "cardano-haskell-packages",
-        "rev": "505aab9af0c89b21666a9b7bbb27a118bf5828bc",
+        "rev": "e85bbb54beb087337a2d74e83b45a1c5ea41f56a",
         "type": "github"
       },
       "original": {
@@ -172,7 +172,11 @@
       "inputs": {
         "haskellNix": "haskellNix",
         "iohkNix": "iohkNix",
-        "nixpkgs": ["cardano-dev", "haskellNix", "nixpkgs-unstable"],
+        "nixpkgs": [
+          "cardano-dev",
+          "haskellNix",
+          "nixpkgs-unstable"
+        ],
         "systems": "systems",
         "utils": "utils"
       },
@@ -348,7 +352,10 @@
     },
     "gitignore": {
       "inputs": {
-        "nixpkgs": ["pre-commit-hooks", "nixpkgs"]
+        "nixpkgs": [
+          "pre-commit-hooks",
+          "nixpkgs"
+        ]
       },
       "locked": {
         "lastModified": 1709087332,
@@ -465,11 +472,11 @@
     "hackageNix": {
       "flake": false,
       "locked": {
-        "lastModified": 1794912058,
-        "narHash": "sha256-O0Dqzl0wXxJ/Xpp055+Qay1Oji48AXW8IWHjhHQ5bk0=",
+        "lastModified": 1797497048,
+        "narHash": "sha256-+qkrYSXzDj1jOuDsPsy/rAkzQRscuG8GMtM32WFeb40=",
         "owner": "ican-group",
         "repo": "hackage.nix",
-        "rev": "cdbaf20368ad2609658a1db6d584911a7a8262b0",
+        "rev": "d4705b12b5cfc8717e8fcc52de7d63101d072759",
         "type": "github"
       },
       "original": {
@@ -504,7 +511,11 @@
         "hls-2.9": "hls-2.9",
         "hpc-coveralls": "hpc-coveralls",
         "iserv-proxy": "iserv-proxy",
-        "nixpkgs": ["cardano-dev", "haskellNix", "nixpkgs-unstable"],
+        "nixpkgs": [
+          "cardano-dev",
+          "haskellNix",
+          "nixpkgs-unstable"
+        ],
         "nixpkgs-2305": "nixpkgs-2305",
         "nixpkgs-2311": "nixpkgs-2311",
         "nixpkgs-2405": "nixpkgs-2405",
@@ -537,7 +548,9 @@
         "cabal-doctest": "cabal-doctest",
         "cardano-shell": "cardano-shell_2",
         "flake-compat": "flake-compat_3",
-        "hackage": ["hackageNix"],
+        "hackage": [
+          "hackageNix"
+        ],
         "hackage-for-stackage": "hackage-for-stackage_2",
         "hackage-internal": "hackage-internal_2",
         "hackage-overlay-repo-tool": "hackage-overlay-repo-tool",
@@ -559,7 +572,9 @@
         "hpc-coveralls": "hpc-coveralls_2",
         "hyper-linux": "hyper-linux",
         "iserv-proxy": "iserv-proxy_2",
-        "nixpkgs": ["nixpkgs"],
+        "nixpkgs": [
+          "nixpkgs"
+        ],
         "nixpkgs-2305": "nixpkgs-2305_2",
         "nixpkgs-2311": "nixpkgs-2311_2",
         "nixpkgs-2405": "nixpkgs-2405_2",
@@ -1128,7 +1143,10 @@
     },
     "hyper-linux": {
       "inputs": {
-        "nixpkgs": ["haskellNix", "nixpkgs"]
+        "nixpkgs": [
+          "haskellNix",
+          "nixpkgs"
+        ]
       },
       "locked": {
         "lastModified": 1773548649,
@@ -1642,7 +1660,10 @@
         "nixpkgs": "nixpkgs_4",
         "pre-commit-hooks": "pre-commit-hooks",
         "unstable": "unstable",
-        "wasm-nixpkgs": ["ghc-wasm-meta", "nixpkgs"]
+        "wasm-nixpkgs": [
+          "ghc-wasm-meta",
+          "nixpkgs"
+        ]
       }
     },
     "secp256k1": {
@@ -1807,7 +1828,10 @@
     },
     "utils": {
       "inputs": {
-        "systems": ["cardano-dev", "systems"]
+        "systems": [
+          "cardano-dev",
+          "systems"
+        ]
       },
       "locked": {
         "lastModified": 1731533236,
