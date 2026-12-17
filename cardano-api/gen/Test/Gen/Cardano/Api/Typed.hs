@@ -500,9 +500,9 @@ genAssetName :: Gen AssetName
 genAssetName =
   Gen.frequency
     -- mostly from a small number of choices, so we get plenty of repetition
-    [ (9, UnsafeAssetName <$> Gen.element ["", "a", "b", "c"])
-    , (1, UnsafeAssetName <$> Gen.bytes (Range.singleton 32))
-    , (1, UnsafeAssetName <$> Gen.bytes (Range.constant 1 31))
+    [ (9, mkAssetName =<< Gen.element ["", "a", "b", "c"])
+    , (1, mkAssetName =<< Gen.bytes (Range.singleton 32))
+    , (1, mkAssetName =<< Gen.bytes (Range.constant 1 31))
     ]
 
 genPolicyId :: Gen PolicyId

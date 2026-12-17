@@ -21,7 +21,6 @@ import Cardano.Base.Bytes (byteArrayFromByteString)
 import Cardano.Ledger.Alonzo.Scripts qualified as Alonzo
 import Cardano.Ledger.Conway.Scripts qualified as Conway
 import Cardano.Ledger.Core qualified as L
-import Cardano.Ledger.Mary.Value qualified as Mary
 import Cardano.Slotting.EpochInfo qualified as Slotting
 import Cardano.Slotting.Slot qualified as Slotting
 import Cardano.Slotting.Time qualified as Slotting
@@ -34,6 +33,7 @@ import Lens.Micro
 
 import Test.Cardano.Api.Experimental (exampleProtocolParams)
 import Test.Cardano.Api.Transaction.Fixtures (mkTxIn)
+import Test.Cardano.Ledger.Mary.Arbitrary (mkAssetNamePartial)
 
 import Hedgehog (Property)
 import Hedgehog qualified as H
@@ -181,6 +181,7 @@ prop_makeTransactionBodyAutoBalance_return_collateral_with_tokens_below_min_utxo
     H.evalIO $ B.readFile "test/cardano-api-test/files/input/plutus/v3.alwaysTrue.json"
   Exp.AnyPlutusScript plutusScript <- H.evalEither $ Exp.readAnyScriptBytes era scriptEnvelope
 
+  assetName <- Api.mkAssetName "eeee"
   let fundingTxIn = mkTxIn "01f4b788593d4f70de2a45c2e1e87088bfbdfa29577ae1b62aba60e095e3ab53#0"
       collateralTxIn = mkTxIn "01f4b788593d4f70de2a45c2e1e87088bfbdfa29577ae1b62aba60e095e3ab53#1"
       addr =
@@ -203,7 +204,7 @@ prop_makeTransactionBodyAutoBalance_return_collateral_with_tokens_below_min_utxo
           $ L.MultiAsset
           $ Map.singleton
             (L.PolicyID ledgerScriptHash)
-            (Map.singleton (Mary.AssetName (byteArrayFromByteString "eeee")) 1)
+            (Map.singleton (mkAssetNamePartial (byteArrayFromByteString "eeee")) 1)
       -- The token-carrying collateral input holds exactly its minimum UTxO
       -- value.
       minUTxOCollateral =
@@ -224,7 +225,7 @@ prop_makeTransactionBodyAutoBalance_return_collateral_with_tokens_below_min_utxo
             ( Exp.TxMintValue $
                 Map.singleton
                   (Api.PolicyId $ Api.ScriptHash ledgerScriptHash)
-                  (fromList [(Api.UnsafeAssetName "eeee", 1)], mintWitness)
+                  (fromList [(assetName, 1)], mintWitness)
             )
           & Exp.setTxProtocolParams ledgerPParams
 
@@ -275,6 +276,7 @@ prop_makeTransactionBodyAutoBalance_folds_dust_into_total_collateral = H.propert
     H.evalIO $ B.readFile "test/cardano-api-test/files/input/plutus/v3.alwaysTrue.json"
   Exp.AnyPlutusScript plutusScript <- H.evalEither $ Exp.readAnyScriptBytes era scriptEnvelope
 
+  assetName <- Api.mkAssetName "eeee"
   let fundingTxIn = mkTxIn "01f4b788593d4f70de2a45c2e1e87088bfbdfa29577ae1b62aba60e095e3ab53#0"
       collateralTxIn = mkTxIn "01f4b788593d4f70de2a45c2e1e87088bfbdfa29577ae1b62aba60e095e3ab53#1"
       addr =
@@ -311,7 +313,7 @@ prop_makeTransactionBodyAutoBalance_folds_dust_into_total_collateral = H.propert
             ( Exp.TxMintValue $
                 Map.singleton
                   (Api.PolicyId $ Api.ScriptHash ledgerScriptHash)
-                  (fromList [(Api.UnsafeAssetName "eeee", 1)], mintWitness)
+                  (fromList [(assetName, 1)], mintWitness)
             )
           & Exp.setTxProtocolParams ledgerPParams
 
@@ -354,6 +356,7 @@ prop_estimateBalancedTxBody_folds_dust_into_total_collateral = H.propertyOnce $ 
     H.evalIO $ B.readFile "test/cardano-api-test/files/input/plutus/v3.alwaysTrue.json"
   Exp.AnyPlutusScript plutusScript <- H.evalEither $ Exp.readAnyScriptBytes era scriptEnvelope
 
+  assetName <- Api.mkAssetName "eeee"
   let fundingTxIn = mkTxIn "01f4b788593d4f70de2a45c2e1e87088bfbdfa29577ae1b62aba60e095e3ab53#0"
       collateralTxIn = mkTxIn "01f4b788593d4f70de2a45c2e1e87088bfbdfa29577ae1b62aba60e095e3ab53#1"
       addr =
@@ -385,7 +388,7 @@ prop_estimateBalancedTxBody_folds_dust_into_total_collateral = H.propertyOnce $ 
             ( Exp.TxMintValue $
                 Map.singleton
                   (Api.PolicyId $ Api.ScriptHash ledgerScriptHash)
-                  (fromList [(Api.UnsafeAssetName "eeee", 1)], mintWitness)
+                  (fromList [(assetName, 1)], mintWitness)
             )
           & Exp.setTxProtocolParams ledgerPParams
       exUnitsMap =

@@ -234,10 +234,11 @@ prop_make_transaction_body_autobalance_return_correct_fee_for_multi_asset = H.pr
       txInputsCollateral = TxInsCollateral aeo $ toList . M.keys . unUTxO $ utxos
   let address = mkScriptAddress sbe scriptHash
 
+  assetName <- mkAssetName "eeee"
   let txMint =
         TxMintValue
           meo
-          [(policyId', ([(UnsafeAssetName "eeee", 1)], BuildTxWith plutusWitness))]
+          [(policyId', ([(assetName, 1)], BuildTxWith plutusWitness))]
 
   -- tx body content without an asset in TxOut
   let content =
@@ -470,11 +471,12 @@ prop_make_transaction_body_auto_balance_fails_on_zero_ada_negative_assets = H.pr
       <$> H.readJsonFileOk "test/cardano-api-test/files/input/protocol-parameters/conway.json"
 
   -- a single UTxO holding exactly 4_000_000 lovelace and no tokens
+  assetName <- mkAssetName "testtoken"
   let utxos = mkUtxos beo Nothing
       txInputs = map (,BuildTxWith (KeyWitness KeyWitnessForSpending)) . toList . M.keys . unUTxO $ utxos
       address = mkKeyHashAddress sbe
       testPolicyId = PolicyId . ScriptHash $ L.ScriptHash "1c14ee8e58fbcbd48dc7367c95a63fd1d937ba989820015db16ac7e5"
-      assetId = AssetId testPolicyId (UnsafeAssetName "testtoken")
+      assetId = AssetId testPolicyId assetName
       -- spends the entire 4_000_000 lovelace UTxO plus 3 tokens it does not hold,
       -- so the fee-free initial balance is exactly 0 ADA and -3 tokens
       outputValue = fromList [(AdaAssetId, 4_000_000), (assetId, 3)]
@@ -574,10 +576,11 @@ prop_estimate_balanced_tx_body_keeps_native_assets_in_change = H.propertyOnce $ 
   ledgerPParams <-
     H.readJsonFileOk "test/cardano-api-test/files/input/protocol-parameters/conway.json"
 
+  assetName <- mkAssetName "testtoken"
   let address = mkKeyHashAddress sbe
       fundingTxIn = mkTxIn "01f4b788593d4f70de2a45c2e1e87088bfbdfa29577ae1b62aba60e095e3ab53#0"
       testPolicyId = PolicyId . ScriptHash $ L.ScriptHash "1c14ee8e58fbcbd48dc7367c95a63fd1d937ba989820015db16ac7e5"
-      assetId = AssetId testPolicyId (UnsafeAssetName "testtoken")
+      assetId = AssetId testPolicyId assetName
       totalValue = fromList [(AdaAssetId, 150_000_000), (assetId, 10)]
       explicitValue = fromList [(AdaAssetId, 10_000_000), (assetId, 3)]
       explicitOut =
@@ -637,10 +640,11 @@ prop_estimate_balanced_tx_body_fails_on_undeclared_native_assets = H.propertyOnc
   ledgerPParams <-
     H.readJsonFileOk "test/cardano-api-test/files/input/protocol-parameters/conway.json"
 
+  assetName <- mkAssetName "testtoken"
   let address = mkKeyHashAddress sbe
       fundingTxIn = mkTxIn "01f4b788593d4f70de2a45c2e1e87088bfbdfa29577ae1b62aba60e095e3ab53#0"
       testPolicyId = PolicyId . ScriptHash $ L.ScriptHash "1c14ee8e58fbcbd48dc7367c95a63fd1d937ba989820015db16ac7e5"
-      assetId = AssetId testPolicyId (UnsafeAssetName "testtoken")
+      assetId = AssetId testPolicyId assetName
       explicitValue = fromList [(AdaAssetId, 10_000_000), (assetId, 3)]
       explicitOut =
         TxOut
