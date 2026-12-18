@@ -175,8 +175,8 @@ if impl(ghc >=9.14)
 source-repository-package
   type: git
   location: https://github.com/IntersectMBO/ouroboros-consensus
-  tag: 828f5bec437607566c6fa00948468eda82007660
-  --sha256: sha256-ClIBzZ60woTXFHSXGVMcAMXq1eG6GqGo8AbfDc+HnzY=
+  tag: 1fdca2e016a8746f9e2b8d9bfd0c66fc4b066402
+  --sha256: sha256-3GCYpT7iOhGDybbJr5ErloJ5ek/yspPXoJNxoQbMvoU=
 
 source-repository-package
   type: git
