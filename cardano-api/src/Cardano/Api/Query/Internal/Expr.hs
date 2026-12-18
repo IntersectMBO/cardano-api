@@ -20,6 +20,7 @@ module Cardano.Api.Query.Internal.Expr
   , queryPoolState
   , queryProtocolParameters
   , queryProtocolState
+  , querySbe
   , queryStakeAddresses
   , queryStakeDelegDeposits
   , queryStakeDistribution
