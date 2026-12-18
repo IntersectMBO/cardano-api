@@ -24,6 +24,7 @@ import Cardano.Slotting.Time qualified as CS
 import Control.Monad
 import Data.Aeson (eitherDecodeStrict)
 import Data.Bifunctor (first)
+import Data.Default (def)
 import Data.Function
 import Data.Map.Strict qualified as M
 import GHC.Exts (IsList (..))
@@ -109,7 +110,7 @@ prop_make_transaction_body_autobalance_invariants = H.property $ do
         testSystemStart
         epochInfo
         pparams
-        mempty
+        def
         mempty
         utxos
         content
@@ -196,7 +197,7 @@ prop_make_transaction_body_autobalance_no_change = H.propertyOnce $ do
         testSystemStart
         epochInfo
         pparams
-        mempty
+        def
         mempty
         utxos
         content
@@ -260,7 +261,7 @@ prop_make_transaction_body_autobalance_return_correct_fee_for_multi_asset = H.pr
         testSystemStart
         epochInfo
         pparams
-        mempty
+        def
         mempty
         utxos
         contentWithTxoutAsset
@@ -289,7 +290,7 @@ prop_make_transaction_body_autobalance_return_correct_fee_for_multi_asset = H.pr
         testSystemStart
         epochInfo
         pparams
-        mempty
+        def
         mempty
         utxos
         content
@@ -341,9 +342,10 @@ prop_make_transaction_body_autobalance_when_deregistering_certs = H.property $ d
   (expectedFee, stakeCred) <-
     forAll $
       Gen.choice
-        -- expected fee is larger, when the certificate credential does not match the credential required when witnessing UTXO
-        [ (180_901,) <$> genStakeCredential
-        , (176_457,) <$> mkStakeKeyFromHash "keyHash-ebe9de78a37f84cc819c0669791aa0474d4f0a764e54b9f90cfe2137"
+        -- A shared key needs one witness for both the input and the certificate.
+        -- Counting the certificate key twice would add 4,444: 101 bytes x 44 lovelace per byte.
+        [ (176_457,) <$> genStakeCredential
+        , (172_013,) <$> mkStakeKeyFromHash "keyHash-ebe9de78a37f84cc819c0669791aa0474d4f0a764e54b9f90cfe2137"
         ]
   let certs =
         [
@@ -368,7 +370,7 @@ prop_make_transaction_body_autobalance_when_deregistering_certs = H.property $ d
         testSystemStart
         epochInfo
         pparams
-        mempty
+        def
         [(stakeCred, deregDeposit)]
         utxos
         content
@@ -443,7 +445,7 @@ prop_ensure_gov_actions_are_preserved_by_autobalance = H.propertyOnce $ do
         testSystemStart
         epochInfo
         pparams
-        mempty
+        def
         mempty
         utxos
         content
@@ -500,7 +502,7 @@ prop_make_transaction_body_auto_balance_fails_on_zero_ada_negative_assets = H.pr
           testSystemStart
           epochInfo
           pparams
-          mempty
+          def
           mempty
           utxos
           content

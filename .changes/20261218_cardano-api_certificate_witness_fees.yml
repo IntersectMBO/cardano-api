@@ -1,0 +1,11 @@
+project: cardano-api
+pr: 1448
+kind:
+  - breaking
+  - bugfix
+description: |
+  Both transaction auto-balancers counted certificate key witnesses twice, so fees were too high: for example, a Conway pool registration with two owners was overcharged by 13,332 lovelace with mainnet fee parameters. In Dijkstra, a pool update that changes only the BLS key also no longer pays for owner signatures, because the ledger does not require them. If the owners sign such an update anyway, include them in the key witness count you pass, or the fee may be too low.
+
+  `queryStateForBalancedTx` now returns the pool state (`PState`) as its fifth result, instead of the set of registered pool ids. It covers only the pools that the given certificates register or update. Pass the query all certificates of the transaction, including those of signed sub-transactions (`getAllTxCertificates`). Give that pool state to `constructBalancedTx`, `makeTransactionBodyAutoBalance` and `estimateOrCalculateBalancedTxBody`, and to the experimental `makeTransactionBodyAutoBalance` and `calcMinFeeRecursive`, in place of `Set PoolId`. `calculateMinTxFee` also takes it, as a new argument after the UTxO.
+
+  If the certificates contain no pool registration, pass `def` as the pool state. `QueryConvenienceError` has a new constructor, `QcePoolStateDecodeError`, so exhaustive matches need a new case.

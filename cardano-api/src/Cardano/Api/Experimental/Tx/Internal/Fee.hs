@@ -72,7 +72,9 @@ import Cardano.Api.Tx.Internal.Fee
   , EvalTxExecutionUnitsLog
   , ResolvablePointers (..)
   , ScriptExecutionError (..)
+  , calculateMinLedgerTxFee
   , extractScriptBytesAndLanguage
+  , registeredPoolIds
   )
 import Cardano.Api.Tx.Internal.Sign
 import Cardano.Api.Tx.Internal.TxIn
@@ -120,7 +122,6 @@ import PlutusLedgerApi.Common qualified as PlutusApi
 import Control.Monad
 import Control.Monad.Except (throwError)
 import Data.Bifunctor
-import Data.Default.Class (def)
 import Data.Function (on, (&))
 import Data.List (sortBy)
 import Data.List qualified as List
@@ -1097,17 +1098,17 @@ calcMinFeeRecursive
   -> UnsignedTx (LedgerEra era)
   -> L.UTxO (LedgerEra era)
   -> L.PParams (LedgerEra era)
-  -> Set PoolId
-  -- ^ The set of registered stake pools. Pool registrations for pools
-  -- already in this set are treated as re-registrations (no deposit
-  -- required on the produced side).
+  -> L.PState (LedgerEra era)
+  -- ^ Current and pending pool parameters determine owner witnesses.
+  -- Re-registering an existing pool requires no new deposit.
   -> Map StakeCredential L.Coin
   -- ^ Deposits for stake credentials being deregistered in this
   -- transaction. These are counted as refunds on the consumed side.
   -> Int
-  -- ^ Number of extra key hashes for native scripts
+  -- ^ Extra key witnesses: signers of native scripts, and pool owners who sign a Dijkstra
+  -- update that changes only the BLS key, although the ledger does not require them.
   -> Either FeeCalculationError (UnsignedTx (LedgerEra era))
-calcMinFeeRecursive changeAddr unsignedTx utxo pparams poolids stakeDelegDeposits nExtraWitnesses
+calcMinFeeRecursive changeAddr unsignedTx utxo pparams poolState stakeDelegDeposits nExtraWitnesses
   -- If multi-assets are non-negative initially, they stay non-negative across
   -- iterations (only ADA and fee change), so check once upfront.
   | multiAssetIsNegative =
@@ -1115,7 +1116,8 @@ calcMinFeeRecursive changeAddr unsignedTx utxo pparams poolids stakeDelegDeposit
   | otherwise =
       go maxIterations unsignedTx
  where
-  initialBalance = evaluateTransactionBalance pparams poolids stakeDelegDeposits utxo unsignedTx
+  poolIds = registeredPoolIds poolState
+  initialBalance = evaluateTransactionBalance pparams poolIds stakeDelegDeposits utxo unsignedTx
   multiAssets =
     obtainCommonConstraints (useEra @era) $
       let L.MaryValue _ ma = initialBalance
@@ -1157,11 +1159,13 @@ calcMinFeeRecursive changeAddr unsignedTx utxo pparams poolids stakeDelegDeposit
         let newTx = UnsignedTx (ledgerTx & L.bodyTxL . L.feeTxBodyL .~ minFee)
          in go (n - 1) newTx
    where
-    minFee = obtainCommonConstraints (useEra @era) $ L.calcMinFeeTx utxo pparams def ledgerTx nExtraWitnesses
+    minFee =
+      obtainCommonConstraints (useEra @era) $
+        calculateMinLedgerTxFee (convert $ useEra @era) utxo pparams poolState ledgerTx nExtraWitnesses
     txBodyFee = ledgerTx ^. L.bodyTxL . L.feeTxBodyL
     isFeeAccepted = txBodyFee >= minFee && txBodyFee <= minFee + feeTolerance
     txBalanceValue =
-      evaluateTransactionBalance pparams poolids stakeDelegDeposits utxo unSignTx
+      evaluateTransactionBalance pparams poolIds stakeDelegDeposits utxo unSignTx
 
 checkOutputMinUTxO
   :: forall era
@@ -1901,9 +1905,10 @@ makeTransactionBodyAutoBalance
   => SystemStart
   -> LedgerEpochInfo
   -> L.PParams (LedgerEra era)
-  -> Set PoolId
-  -- ^ The set of registered stake pools, being
-  --   unregistered in this transaction.
+  -> L.PState (LedgerEra era)
+  -- ^ Current and pending parameters for pools registered or updated by the transaction.
+  -- Owners of a Dijkstra BLS-only update are not charged. If they sign anyway, count them in the
+  -- key witness override, which replaces cardano-api's estimate and adds to the ledger's count.
   -> Map StakeCredential L.Coin
   -- ^ The map of all deposits for stake credentials that are being
   --   unregistered in this transaction
@@ -1921,7 +1926,7 @@ makeTransactionBodyAutoBalance
   systemstart
   history
   pp
-  poolids
+  poolState
   stakeDelegDeposits
   utxo
   txbodycontent
@@ -1944,7 +1949,8 @@ makeTransactionBodyAutoBalance
           txbodycontent
 
     checkNonEmptySpendingInputs txbodyForChange
-    let requiredInputs = getAllTxInputs txbodyForChange
+    let poolIds = registeredPoolIds poolState
+        requiredInputs = getAllTxInputs txbodyForChange
         missingInputs = Set.fromList requiredInputs Set.\\ Set.map fromShelleyTxIn (Map.keysSet $ L.unUTxO utxo)
     unless (Set.null missingInputs) $ Left $ TxBodyErrorMissingInputs missingInputs
     let duplicateInputs = getDuplicateSpendingInputs txbodyForChange
@@ -1953,7 +1959,7 @@ makeTransactionBodyAutoBalance
     -- Check the balance before constructing the TxOut. L.mkBasicTxOut calls toCompact, which throws an irrecoverable
     -- error on negative Coin values, so checkNonNegative would never get to return Left for the negative case.
     initialChangeTxOutValue :: Ledger.Value (LedgerEra era) <- do
-      let val = evaluateTransactionBalance pp poolids stakeDelegDeposits utxo txbodyForChange
+      let val = evaluateTransactionBalance pp poolIds stakeDelegDeposits utxo txbodyForChange
           L.MaryValue initialCoin initialMultiAsset = obtainCommonConstraints (useEra @era) val
       val
         <$ unless
@@ -2040,11 +2046,14 @@ makeTransactionBodyAutoBalance
     -- NB: This has the potential to over estimate the fees because estimateTransactionKeyWitnessCount
     -- makes the conservative assumption that all inputs are from distinct
     -- addresses.
+    -- The ledger determines certificate witnesses from the transaction and pool state.
     let nkeys =
           fromMaybe
-            (estimateTransactionKeyWitnessCount txbodycontent1)
+            ( estimateTransactionKeyWitnessCount
+                (setTxCertificates (TxCertificates OMap.empty) txbodycontent1)
+            )
             mnkeys
-        fee = calculateMinTxFee pp utxo txbody1 nkeys
+        fee = calculateMinTxFee pp utxo poolState txbody1 nkeys
         totalPotentialCollateral =
           mconcat
             [ (txOut ^. obtainCommonConstraints (useEra @era) L.valueTxOutL :: L.MaryValue)
@@ -2079,7 +2088,7 @@ makeTransactionBodyAutoBalance
             }
 
     obtainCommonConstraints (useEra @era) $ do
-      let balance :: L.MaryValue = evaluateTransactionBalance pp poolids stakeDelegDeposits utxo txbody2
+      let balance :: L.MaryValue = evaluateTransactionBalance pp poolIds stakeDelegDeposits utxo txbody2
           adaBalance = getAda (useEra @era) balance
       when (adaBalance < 0)
         $ Left
@@ -2121,7 +2130,7 @@ makeTransactionBodyAutoBalance
       () <- case useEra @era of
         ConwayEra -> pure ()
         DijkstraEra ->
-          validateDijkstraSubTransactions systemstart history pp poolids stakeDelegDeposits utxo txbody3
+          validateDijkstraSubTransactions systemstart history pp poolIds stakeDelegDeposits utxo txbody3
       return
         (txbody3, finalTxBodyContent)
 
@@ -2261,8 +2270,8 @@ handleExUnitsErrors ScriptInvalid failuresMap exUnitsMap
 -- * Counting inputs and collateral inputs on top of the deduplicated set rather than
 --   against it, because their key hashes are only known from the UTxO. The result stays
 --   an upper bound: the number of inputs is at least the number of input key hashes
---   missing from that set. Use 'calculateMinTxFee' with a 'L.UTxO' in hand for an exact
---   count.
+--   missing from that set. Use 'calculateMinTxFee' with the 'L.UTxO' and current
+--   pool state for a more accurate fee.
 --
 -- * Charging one witness per proposal procedure, even though a proposal needs no key
 --   witness of its own.
@@ -2315,15 +2324,14 @@ estimateTransactionKeyWitnessCount
         Set.fromList $
           mapMaybe (\(StakeAddress _ credential, _, _) -> credKeyHashWitness credential) withdrawals
 
-    -- The certificate itself decides who must sign, mirroring ledger's
-    -- 'getVKeyWitnessTxCert': a pool registration certificate additionally
-    -- requires every owner to sign, not just the operator.
+    -- For pool registrations, 'getVKeyWitnessTxCert' identifies the operator.
+    -- Count the owners separately.
     certificateKeyHashes :: Set (L.KeyHash L.Witness)
     certificateKeyHashes = case txCertificates of
       TxCertificates credWits ->
         obtainCommonConstraints (useEra @era) $
           let
-            -- Every owner of a pool registration certificate must also sign.
+            -- Without pool state, conservatively count all owners even for BLS-only updates.
             ownerKeyHashes :: L.TxCert (LedgerEra era) -> Set (L.KeyHash L.Witness)
             ownerKeyHashes certificate = case certificate of
               L.RegPoolTxCert poolParams -> Set.map asWitness (L.sppOwners poolParams)
@@ -2391,10 +2399,13 @@ calculateMinTxFee
    . IsEra era
   => Ledger.PParams (LedgerEra era)
   -> L.UTxO (LedgerEra era)
+  -> L.PState (LedgerEra era)
+  -- ^ Current and pending pool parameters used to determine which owners must sign.
+  -- A Dijkstra BLS-only update needs no owner signatures. Add any made anyway to the count below.
   -> UnsignedTx (LedgerEra era)
   -> Word
-  -- ^ The number of Shelley key witnesses
+  -- ^ Extra key witnesses, including those needed for native scripts.
   -> L.Coin
-calculateMinTxFee pp utxo (UnsignedTx txbody) keywitcount =
+calculateMinTxFee pp utxo poolState (UnsignedTx txbody) keywitcount =
   obtainCommonConstraints (useEra @era) $
-    L.calcMinFeeTx utxo pp def txbody (fromIntegral keywitcount)
+    calculateMinLedgerTxFee (convert $ useEra @era) utxo pp poolState txbody (fromIntegral keywitcount)

@@ -16,8 +16,8 @@ module Cardano.Api.Tx.Internal.Convenience
 where
 
 import Cardano.Api.Address
-import Cardano.Api.Certificate.Internal
 import Cardano.Api.Era.Internal.Eon.ShelleyBasedEra
+import Cardano.Api.Ledger.Internal.Reexport qualified as L (PState)
 import Cardano.Api.Pretty
 import Cardano.Api.ProtocolParameters
 import Cardano.Api.Query.Internal.Type.QueryInMode
@@ -30,7 +30,6 @@ import Cardano.Ledger.Coin qualified as L
 
 import Data.List qualified as List
 import Data.Map.Strict qualified as Map
-import Data.Set (Set)
 import Data.Text qualified as Text
 import GHC.Exts (IsList (..))
 import GHC.Stack (HasCallStack)
@@ -53,8 +52,8 @@ constructBalancedTx
   -> LedgerProtocolParameters era
   -> LedgerEpochInfo
   -> SystemStart
-  -> Set PoolId
-  -- ^ The set of registered stake pools
+  -> L.PState (ShelleyLedgerEra era)
+  -- ^ Current and pending parameters for pools registered or updated by the transaction.
   -> Map.Map StakeCredential L.Coin
   -> [ShelleyWitnessSigningKey]
   -> Either (TxBodyErrorAutoBalance era) (Tx era)
@@ -67,7 +66,7 @@ constructBalancedTx
   lpp
   ledgerEpochInfo
   systemStart
-  stakePools
+  poolState
   stakeDelegDeposits
   shelleyWitSigningKeys = do
     BalancedTxBody _ txbody _txBalanceOutput _fee <-
@@ -76,7 +75,7 @@ constructBalancedTx
         systemStart
         ledgerEpochInfo
         lpp
-        stakePools
+        poolState
         stakeDelegDeposits
         utxo
         txbodcontent
