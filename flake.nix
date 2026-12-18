@@ -172,7 +172,6 @@
                 ghcid = "1.0.0";
                 cabal-gild = "1.8.4.2";
                 fourmolu = "0.21.0.0";
-                proto-lens-protoc = "latest";
                 haskell-language-server = {
                   src = inputs.hls;
                   configureArgs = "--disable-benchmarks --disable-tests";
