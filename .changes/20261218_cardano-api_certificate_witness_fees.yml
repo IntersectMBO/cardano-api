@@ -1,0 +1,7 @@
+project: cardano-api
+pr: 1448
+kind:
+  - breaking
+  - bugfix
+description: |
+  Automatic balancing no longer charges twice for certificate witnesses. In Dijkstra, changing only a stake pool's BLS key no longer incurs fees for pool owner witnesses, even when the pool has a pending update. Pass all certificates, including those in sub-transactions, to `queryStateForBalancedTx`. Its fifth result is now the pool state (`PState`) for the affected pools. Pass it to the balancing functions in place of `Set PoolId` and to `calculateMinTxFee` after the UTxO. Update exhaustive matches on `QueryConvenienceError` to handle `QcePoolStateDecodeError`.

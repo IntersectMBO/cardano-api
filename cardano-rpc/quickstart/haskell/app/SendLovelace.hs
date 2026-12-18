@@ -137,7 +137,7 @@ buildAndSignTx era senderWitness ledgerUtxo utxoTxIns recipientTxOut senderAddre
         offlineSystemStart
         offlineEpochInfo
         pparams
-        mempty
+        def
         mempty
         ledgerUtxo
         content

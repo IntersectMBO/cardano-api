@@ -1,0 +1,6 @@
+project: cardano-rpc
+pr: 1448
+kind:
+  - documentation
+description: |
+  The Haskell quickstart now shows how to balance a payment with an empty pool state when the transaction has no certificates.

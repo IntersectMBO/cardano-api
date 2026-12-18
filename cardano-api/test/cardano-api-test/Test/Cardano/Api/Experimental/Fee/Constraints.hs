@@ -59,6 +59,7 @@ import Cardano.Ledger.Plutus.Evaluate qualified as Plutus
 import Cardano.Ledger.Tools qualified as L (setMinFeeTx)
 
 import Control.Monad (forM_)
+import Data.Default (def)
 import Data.List qualified as List
 import Data.List.NonEmpty (NonEmpty (..))
 import Data.Map.Strict qualified as Map
@@ -526,7 +527,7 @@ prop_recursive_balancing_retains_sub_transaction_reference_fees = H.withTests 10
           tx
           utxo
           params
-          mempty
+          def
           mempty
           0
   balanced@(Exp.UnsignedTx tx) <- H.evalEither $ recalculate unsigned
@@ -586,7 +587,7 @@ prop_sub_transaction_reference_fee_encoding_boundary = H.withTests 10 $ H.proper
         unsigned
         utxo
         params
-        mempty
+        def
         mempty
         0
   assertFee result
