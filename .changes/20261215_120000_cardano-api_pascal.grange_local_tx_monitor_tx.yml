@@ -1,5 +1,5 @@
 project: cardano-api
-pr: 1441
+pr: 1438
 kind:
   - bugfix
 description: |

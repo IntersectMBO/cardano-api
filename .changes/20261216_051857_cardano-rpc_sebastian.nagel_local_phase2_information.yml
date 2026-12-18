@@ -1,5 +1,5 @@
 project: cardano-rpc
-pr: 1441
+pr: 1438
 kind:
   - maintenance
 description: |
