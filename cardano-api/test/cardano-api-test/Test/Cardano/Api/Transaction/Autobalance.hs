@@ -17,6 +17,7 @@ import Cardano.Api.Experimental.Tx qualified as Exp
 import Cardano.Api.Ledger qualified as L
 
 import Cardano.Ledger.Alonzo.Core qualified as L
+import Cardano.Ledger.State qualified as L (mkStakePoolState)
 import Cardano.Slotting.EpochInfo qualified as CS
 import Cardano.Slotting.Slot qualified as CS
 import Cardano.Slotting.Time qualified as CS
@@ -27,11 +28,14 @@ import Data.Bifunctor (first)
 import Data.Default (def)
 import Data.Function
 import Data.Map.Strict qualified as M
+import Data.Set qualified as Set
 import GHC.Exts (IsList (..))
 import Lens.Micro ((.~))
 
+import Test.Gen.Cardano.Api.Experimental (genSignedSubTransaction)
 import Test.Gen.Cardano.Api.Typed
 
+import Test.Cardano.Api.Experimental.Fee.Common (dijkstraTestParams, testEpochInfo)
 import Test.Cardano.Api.Orphans ()
 import Test.Cardano.Api.Transaction.Fixtures
 
@@ -383,6 +387,96 @@ prop_make_transaction_body_autobalance_when_deregistering_certs = H.property $ d
   mconcat [deregDeposit, txInputsTotalCoin] === mconcat [txOutCoin, fee, changeCoin]
 
   expectedFee === fee
+
+prop_pool_update_witness_fees :: Property
+prop_pool_update_witness_fees = H.withTests 10 $ H.property $ do
+  fundingTxId <- forAll genTxId
+  poolId <- unStakePoolKeyHash <$> forAll (genVerificationKeyHash AsStakePoolKey)
+  owner <- unStakeKeyHash <$> forAll (genVerificationKeyHash AsStakeKey)
+  blsKey <- toLedgerBlsKey <$> forAll (genSigningKey AsBlsKey)
+  let era = Exp.DijkstraEra
+      apiEra = convert era
+      address = mkKeyHashAddress apiEra
+      input = TxIn fundingTxId . TxIx
+      funding =
+        TxOut
+          address
+          (lovelaceToTxOutValue apiEra 100_000_000)
+          TxOutDatumNone
+          ReferenceScriptNone
+      utxo = UTxO $ fromList [(input index, funding) | index <- [0 .. 2]]
+      pool = def{L.sppId = poolId, L.sppOwners = Set.singleton owner, L.sppCost = L.Coin 350_000_000}
+      otherCost = pool{L.sppCost = L.Coin 400_000_000}
+      registered poolParams =
+        def
+          { L.psStakePools =
+              M.singleton poolId $
+                L.mkStakePoolState (CS.EpochNo 0) L.SNothing mempty mempty L.SNothing poolParams
+          }
+      pending = (registered otherCost){L.psFutureStakePoolParams = M.singleton poolId pool}
+      certificate = Exp.makeStakePoolRegistrationCertificate pool{L.sppBlsKey = L.SJust blsKey}
+      params = dijkstraTestParams
+      protocolParams = LedgerProtocolParameters params
+      baseBody =
+        defaultTxBodyContent apiEra
+          & setTxIns [(input 0, BuildTxWith $ KeyWitness KeyWitnessForSpending)]
+          & setTxProtocolParams (pure $ pure protocolParams)
+      experimentalBody =
+        Exp.defaultTxBodyContent
+          & Exp.setTxIns [(input 0, Exp.AnyKeyWitnessPlaceholder)]
+          & Exp.setTxProtocolParams params
+      certificates cert = Exp.mkTxCertificates era [(cert, Exp.AnyKeyWitnessPlaceholder)]
+      -- Keep the existing input allowance separate from the ledger's funding key.
+      requiredKeys certificateKeys = 1 + certificateKeys + estimateTransactionKeyWitnessCount baseBody
+      checkExperimental poolState certificateKeys signed = do
+        let content =
+              experimentalBody
+                & Exp.setTxCertificates (certificates certificate)
+                & Exp.setTxSignedSubTransactions signed
+        (tx, balanced) <-
+          H.leftFail $
+            Exp.makeTransactionBodyAutoBalance
+              testSystemStart
+              testEpochInfo
+              params
+              poolState
+              mempty
+              (toLedgerUTxO apiEra utxo)
+              content
+              address
+              Nothing
+        Exp.txFee balanced === Exp.evaluateTransactionFee params tx (requiredKeys certificateKeys) 0 0
+      checkBoth poolState certificateKeys = do
+        H.annotateShow poolState
+        let content = baseBody & setTxCertificates (mkTxCertificates apiEra [(certificate, Nothing)])
+        BalancedTxBody _ body _ fee <-
+          H.leftFail $
+            makeTransactionBodyAutoBalance
+              apiEra
+              testSystemStart
+              testEpochInfo
+              protocolParams
+              poolState
+              mempty
+              utxo
+              content
+              address
+              Nothing
+        fee === evaluateTransactionFee apiEra params body (requiredKeys certificateKeys) 0 0
+        checkExperimental poolState certificateKeys []
+  -- The operator always signs. The owner signs only if the latest pool cost changes.
+  checkBoth (registered pool) 1
+  checkBoth (registered otherCost) 2
+  checkBoth pending 1
+  let signUpdate index poolParams =
+        forAll . genSignedSubTransaction $
+          Exp.defaultSubTxBodyContent
+            & Exp.setTxIns [(input index, Exp.AnyKeyWitnessPlaceholder)]
+            & Exp.setTxCertificates (certificates $ Exp.makeStakePoolRegistrationCertificate poolParams)
+  same <- signUpdate 1 pool
+  different <- signUpdate 2 otherCost
+  checkExperimental (registered pool) 2 [same, different]
+  checkExperimental (registered pool) 1 [different, same]
 
 -- | Regression test for: https://github.com/IntersectMBO/cardano-cli/issues/1073
 prop_ensure_gov_actions_are_preserved_by_autobalance :: Property
@@ -769,6 +863,9 @@ tests =
     , testProperty
         "makeTransactionBodyAutoBalance autobalances when deregistering certificates"
         prop_make_transaction_body_autobalance_when_deregistering_certs
+    , testProperty
+        "Dijkstra pool updates charge once for each required certificate witness"
+        prop_pool_update_witness_fees
     , testProperty
         "Governance actions are preserved by autobalance"
         prop_ensure_gov_actions_are_preserved_by_autobalance
