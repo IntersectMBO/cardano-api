@@ -1,0 +1,6 @@
+project: cardano-rpc
+pr: 1438
+kind:
+  - maintenance
+description: |
+  Build against cardano-ledger-api 1.16.

@@ -82,8 +82,8 @@ tasty_goldenValue1 = do
   policyId <-
     H.leftFail $
       P.runParser Api.parsePolicyId "a0000000000000000000000000000000000000000000000000000000"
-  let assetName = Api.UnsafeAssetName "asset1"
-      valueList = [(Api.AssetId policyId assetName, 1)]
+  assetName <- Api.mkAssetName "asset1"
+  let valueList = [(Api.AssetId policyId assetName, 1)]
       value = Text.unpack $ Api.renderValuePretty $ fromList valueList
 
   H.diffVsGoldenFile

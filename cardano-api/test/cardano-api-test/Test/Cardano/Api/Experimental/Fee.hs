@@ -6,6 +6,10 @@
 {-# LANGUAGE TypeApplications #-}
 {-# LANGUAGE TypeFamilies #-}
 
+-- | Fee calculation tests, including sub-transaction balancing in
+-- "Test.Cardano.Api.Experimental.Fee.Ada",
+-- "Test.Cardano.Api.Experimental.Fee.NativeAssets" and
+-- "Test.Cardano.Api.Experimental.Fee.Constraints".
 module Test.Cardano.Api.Experimental.Fee
   ( tests
   )
@@ -34,6 +38,7 @@ import Cardano.Api.Experimental.Tx qualified as Exp
 import Cardano.Api.Ledger qualified as L
 import Cardano.Api.Monad.Error (failEitherWith)
 
+import Cardano.Base.Bytes (byteArrayFromByteString)
 import Cardano.Ledger.Alonzo.Scripts qualified as L (AsItem (..))
 import Cardano.Ledger.Alonzo.TxWits qualified as Alonzo
 import Cardano.Ledger.Api qualified as UnexportedLedger
@@ -41,7 +46,6 @@ import Cardano.Ledger.Coin qualified as L
 import Cardano.Ledger.Core qualified as L
 import Cardano.Ledger.Dijkstra.TxBody qualified as Dijkstra
 import Cardano.Ledger.Keys (coerceKeyRole)
-import Cardano.Ledger.Mary.Value qualified as Mary
 import Cardano.Ledger.Plutus.Language qualified as Plutus
 import Cardano.Ledger.Tools qualified as L (calcMinFeeTx)
 import Cardano.Slotting.EpochInfo qualified as Slotting
@@ -74,7 +78,24 @@ import Test.Gen.Cardano.Api.Typed
   )
 
 import Test.Cardano.Api.Experimental (exampleProtocolParams, exampleProtocolParamsEra)
+import Test.Cardano.Api.Experimental.Fee.Ada qualified as Ada
+import Test.Cardano.Api.Experimental.Fee.Common
+  ( autoBalanceTestTransaction
+  , dijkstraTestParams
+  , testEpochInfo
+  , testSystemStart
+  )
+import Test.Cardano.Api.Experimental.Fee.Constraints qualified as Constraints
+import Test.Cardano.Api.Experimental.Fee.Gen.Guard
+  ( PlutusV4ReferenceScriptGuardTestInputs (..)
+  , alwaysSucceedsGuardScript
+  , genPlutusGuardsWithReferenceScripts
+  , genPlutusGuardsWithScriptWitnesses
+  , genPlutusV4ReferenceScriptGuardTestInputs
+  )
+import Test.Cardano.Api.Experimental.Fee.NativeAssets qualified as NativeAssets
 import Test.Cardano.Api.Transaction.Fixtures (mkTxIn)
+import Test.Cardano.Ledger.Mary.Arbitrary (mkAssetNamePartial)
 
 import Hedgehog (Gen, Property, (===))
 import Hedgehog qualified as H
@@ -92,12 +113,15 @@ tests :: TestTree
 tests =
   testGroup
     "Test.Cardano.Api.Experimental.Fee"
-    [ testGroup
+    [ Ada.tests
+    , NativeAssets.tests
+    , Constraints.tests
+    , testGroup
         "guard constructor"
         [ testProperty "preserves ordered credentials and optional witnesses" prop_mkTxGuards_order
         , testProperty "empty guards contain no entries" unit_emptyTxGuards
         , testProperty "rejects duplicate credentials" prop_mkTxGuards_duplicates
-        , testProperty "checks credential kinds and inline script hashes" prop_mkTxGuards_validation
+        , testProperty "checks credential kinds and script witness hashes" prop_mkTxGuards_validation
         ]
     , testGroup
         "guard witnesses"
@@ -110,11 +134,11 @@ tests =
             prop_guard_execution_units
         , testProperty "counts native guard signing keys" prop_guard_native_key_estimate
         , testProperty
-            "automatically evaluates and balances an inline Plutus V4 guard"
-            (prop_guard_auto_balance False)
+            "automatically evaluates and balances a Plutus V4 guard with a script witness"
+            prop_guard_with_script_witness
         , testProperty
-            "automatically evaluates and balances a reference Plutus V4 guard"
-            (prop_guard_auto_balance True)
+            "automatically evaluates and balances a Plutus V4 guard with a reference script"
+            prop_guard_with_reference_script
         ]
     , testGroup
         "substituteExecutionUnits"
@@ -217,6 +241,12 @@ tests =
         , testProperty
             "zero ada balance with negative assets fails with TxBodyErrorBalanceNegative"
             prop_makeTransactionBodyAutoBalance_fails_on_zero_ada_negative_assets
+        , testProperty
+            "Conway transaction requires spending inputs"
+            (prop_makeTransactionBodyAutoBalance_empty_inputs Exp.ConwayEra)
+        , testProperty
+            "Dijkstra transaction without sub-transactions requires spending inputs"
+            (prop_makeTransactionBodyAutoBalance_empty_inputs Exp.DijkstraEra)
         ]
     , testGroup
         "evaluateTransaction"
@@ -320,7 +350,11 @@ genFundedMultiAssetTx era = do
   tokenQty <- Gen.integral (Range.linear 1 1_000_000)
   let fundingCoin = sendCoin + surplus
       policyId = L.PolicyID $ L.ScriptHash "1c14ee8e58fbcbd48dc7367c95a63fd1d937ba989820015db16ac7e5"
-      multiAsset = L.MultiAsset $ Map.singleton policyId (Map.singleton (Mary.AssetName "testtoken") tokenQty)
+      multiAsset =
+        L.MultiAsset $
+          Map.singleton
+            policyId
+            (Map.singleton (mkAssetNamePartial (byteArrayFromByteString "testtoken")) tokenQty)
       ledgerTxIn = Api.toShelleyTxIn txIn
       fundingTxOut =
         Exp.obtainCommonConstraints era $
@@ -400,7 +434,9 @@ genNonAdaUnbalancedTx era = do
       sendValue =
         L.MaryValue sendCoin
           $ L.MultiAsset
-          $ Map.singleton policyId (Map.singleton (Mary.AssetName "testtoken") tokenQty)
+          $ Map.singleton
+            policyId
+            (Map.singleton (mkAssetNamePartial (byteArrayFromByteString "testtoken")) tokenQty)
       sendTxOut =
         Exp.obtainCommonConstraints era
           $ Exp.TxOut
@@ -432,7 +468,11 @@ genMinUTxOViolatingTx era = do
   changeAddr <- Api.toShelleyAddr <$> genAddressInEra sbe
   tokenQty <- Gen.integral (Range.linear 1 1_000_000)
   let policyId = L.PolicyID $ L.ScriptHash "1c14ee8e58fbcbd48dc7367c95a63fd1d937ba989820015db16ac7e5"
-      multiAsset = L.MultiAsset $ Map.singleton policyId (Map.singleton (Mary.AssetName "testtoken") tokenQty)
+      multiAsset =
+        L.MultiAsset $
+          Map.singleton
+            policyId
+            (Map.singleton (mkAssetNamePartial (byteArrayFromByteString "testtoken")) tokenQty)
       -- UTxO has plenty of ADA and the same tokens
       fundingValue = L.MaryValue (L.Coin 5_000_000) multiAsset
       ledgerTxIn = Api.toShelleyTxIn txIn
@@ -539,7 +579,7 @@ genTinySurplusTx era = Exp.obtainCommonConstraints era $ do
     -- Compute F1 via case match on UnsignedTx (needed to bring EraTx into scope)
     L.Coin f1 = case unsignedTx of
       Exp.UnsignedTx prelimLedgerTx ->
-        L.calcMinFeeTx prelimUtxo (exampleProtocolParamsEra era) prelimLedgerTx 0
+        L.calcMinFeeTx prelimUtxo (exampleProtocolParamsEra era) def prelimLedgerTx 0
   -- Surplus just above F1 but well below F2 (≈ F1 + 23). This is enough
   -- to pass fee convergence but not survive adding a change output.
   surplus <- L.Coin <$> Gen.integral (Range.linear (f1 + 4) (f1 + 10))
@@ -641,7 +681,11 @@ genAutoBalanceZeroAdaNegativeAssetsTx era = do
   changeAddr <- genAddressInEra sbe
   coin <- L.Coin <$> Gen.integral (Range.linear 2_000_000 10_000_000)
   let policyId = L.PolicyID $ L.ScriptHash "1c14ee8e58fbcbd48dc7367c95a63fd1d937ba989820015db16ac7e5"
-      multiAsset = L.MultiAsset $ Map.singleton policyId (Map.singleton (Mary.AssetName "testtoken") 3)
+      multiAsset =
+        L.MultiAsset $
+          Map.singleton
+            policyId
+            (Map.singleton (mkAssetNamePartial (byteArrayFromByteString "testtoken")) 3)
       ledgerTxIn = Api.toShelleyTxIn txIn
       shelleyAddr = Api.toShelleyAddr addr
       fundingTxOut =
@@ -760,12 +804,12 @@ prop_calcMinFeeRecursive_cbor_boundary era = Exp.obtainCommonConstraints era $ H
         templateTx
           & L.bodyTxL . L.outputsTxBodyL .~ Seq.singleton changeOut
           & L.bodyTxL . L.feeTxBodyL .~ L.Coin 200_000
-      highFee = L.calcMinFeeTx (L.UTxO templateUtxo) pparams largeTx 0
+      highFee = L.calcMinFeeTx (L.UTxO templateUtxo) pparams def largeTx 0
       smallTx =
         largeTx
           & L.bodyTxL . L.outputsTxBodyL .~ Seq.singleton (changeOut & L.coinTxOutL .~ (boundary - 1))
           & L.bodyTxL . L.feeTxBodyL .~ highFee
-      lowFee = L.calcMinFeeTx (L.UTxO templateUtxo) pparams smallTx 0
+      lowFee = L.calcMinFeeTx (L.UTxO templateUtxo) pparams def smallTx 0
       utxo = L.UTxO $ Map.map (L.coinTxOutL .~ (boundary - 1 + highFee)) templateUtxo
       initialTx = Exp.UnsignedTx $ largeTx & L.bodyTxL . L.feeTxBodyL .~ lowFee
   H.assertWith (highFee - lowFee) (> 1)
@@ -775,11 +819,11 @@ prop_calcMinFeeRecursive_cbor_boundary era = Exp.obtainCommonConstraints era $ H
           & L.bodyTxL . L.feeTxBodyL .~ lowFee
           & L.bodyTxL . L.outputsTxBodyL
             .~ Seq.singleton (changeOut & L.coinTxOutL .~ (boundary - 1 + highFee - lowFee))
-  L.calcMinFeeTx utxo pparams lowFeeTx 0 === highFee
+  L.calcMinFeeTx utxo pparams def lowFeeTx 0 === highFee
   resultTx@(Exp.UnsignedTx resultLedgerTx) <-
     H.leftFail $ Exp.calcMinFeeRecursive changeAddr initialTx utxo pparams mempty mempty 0
   resultLedgerTx ^. L.bodyTxL . L.feeTxBodyL === highFee
-  H.assertWith highFee (>= L.calcMinFeeTx utxo pparams resultLedgerTx 0)
+  H.assertWith highFee (>= L.calcMinFeeTx utxo pparams def resultLedgerTx 0)
   UnexportedLedger.evalBalanceTxBody
     pparams
     (const Nothing)
@@ -804,7 +848,7 @@ prop_calcMinFeeRecursive_stale_fee_reset = H.property $ do
     H.leftFail $
       Exp.calcMinFeeRecursive changeAddr staleTx utxo exampleProtocolParams mempty mempty 0
   let resultFee = resultLedgerTx ^. L.bodyTxL . L.feeTxBodyL
-      minFee = L.calcMinFeeTx utxo exampleProtocolParams resultLedgerTx 0
+      minFee = L.calcMinFeeTx utxo exampleProtocolParams def resultLedgerTx 0
   H.assertWith resultFee (>= minFee)
   H.assertWith resultFee (<= minFee + 4 * feePerByte)
 
@@ -998,6 +1042,24 @@ prop_makeTransactionBodyAutoBalance_fails_on_zero_ada_negative_assets = H.proper
       H.annotate "Expected TxBodyErrorBalanceNegative but tx balanced successfully"
         >> H.failure
 
+-- | Transactions without sub-transactions must also have spending inputs in both eras.
+prop_makeTransactionBodyAutoBalance_empty_inputs :: Exp.Era era -> Property
+prop_makeTransactionBodyAutoBalance_empty_inputs era = Exp.obtainCommonConstraints era $ H.withTests 10 $ H.property $ do
+  address <- H.forAll $ genAddressInEra (convert era)
+  let params = exampleProtocolParamsEra era
+  case Exp.makeTransactionBodyAutoBalance
+    testSystemStart
+    testEpochInfo
+    params
+    mempty
+    mempty
+    mempty
+    (Exp.defaultTxBodyContent & Exp.setTxProtocolParams params)
+    address
+    Nothing of
+    Left Exp.TxBodyErrorEmptyTopLevelInputs -> pure ()
+    other -> H.annotateShow (fmap fst other) >> H.failure
+
 -- | A well-funded transaction returns a positive fee from 'evaluateTransaction'.
 prop_evaluateTransaction_positive_fee :: Property
 prop_evaluateTransaction_positive_fee = H.property $ do
@@ -1092,7 +1154,10 @@ prop_estimateBalancedTxBody_keeps_native_assets_in_change = H.propertyOnce $ do
           (L.KeyHashObj $ L.KeyHash "1c14ee8e58fbcbd48dc7367c95a63fd1d937ba989820015db16ac7e5")
           L.StakeRefNull
       policy = L.PolicyID $ L.ScriptHash "1c14ee8e58fbcbd48dc7367c95a63fd1d937ba989820015db16ac7e5"
-      tokens n = L.MultiAsset $ fromList [(policy, fromList [(Mary.AssetName "testtoken", n)])]
+      tokens n =
+        L.MultiAsset $
+          fromList
+            [(policy, fromList [(mkAssetNamePartial (byteArrayFromByteString "testtoken"), n)])]
       explicitOut = Exp.TxOut $ L.mkBasicTxOut addr (L.MaryValue (L.Coin 10_000_000) (tokens 3))
       txBodyContent =
         Exp.defaultTxBodyContent
@@ -1141,7 +1206,10 @@ prop_estimateBalancedTxBody_fails_on_undeclared_native_assets = H.propertyOnce $
           (L.KeyHashObj $ L.KeyHash "1c14ee8e58fbcbd48dc7367c95a63fd1d937ba989820015db16ac7e5")
           L.StakeRefNull
       policy = L.PolicyID $ L.ScriptHash "1c14ee8e58fbcbd48dc7367c95a63fd1d937ba989820015db16ac7e5"
-      tokens n = L.MultiAsset $ fromList [(policy, fromList [(Mary.AssetName "testtoken", n)])]
+      tokens n =
+        L.MultiAsset $
+          fromList
+            [(policy, fromList [(mkAssetNamePartial (byteArrayFromByteString "testtoken"), n)])]
       explicitOut = Exp.TxOut $ L.mkBasicTxOut addr (L.MaryValue (L.Coin 10_000_000) (tokens 3))
       txBodyContent =
         Exp.defaultTxBodyContent
@@ -1901,80 +1969,73 @@ prop_guard_native_key_estimate = H.property $ do
   toList (tx ^. L.bodyTxL . Dijkstra.guardsTxBodyL) === [credential]
   Map.keys (tx ^. L.witsTxL . L.scriptTxWitsL) === [Exp.hashSimpleScript native]
 
--- | Auto-balancing evaluates an inline or reference Plutus V4 guard and sets
--- a fee that covers the final transaction's ledger minimum.
-prop_guard_auto_balance :: Bool -> Property
-prop_guard_auto_balance useReference = H.withTests 10 $ H.property $ do
-  inputId <- H.forAll genTxId
-  inputIx <- H.forAll . Gen.word16 $ Range.constant 0 (maxBound - 2)
-  let input = Api.TxIn inputId (Api.TxIx inputIx)
-      collateral = Api.TxIn inputId (Api.TxIx (inputIx + 1))
-      reference = Api.TxIn inputId (Api.TxIx (inputIx + 2))
-  address <- H.forAll $ genAddressInEra Api.ShelleyBasedEraDijkstra
-  script <-
-    H.evalEither
-      $ P.deserialisePlutusScriptInEra @(Exp.LedgerEra Exp.DijkstraEra) @Plutus.PlutusV4
-      $ Base16.decodeLenient "46450101002499"
-  let credential = L.ScriptHashObj $ P.hashPlutusScriptInEra script
-      datum = Api.unsafeHashableScriptData $ Api.ScriptDataNumber 42
-      witness =
-        Exp.PlutusGuardWitness $
-          Exp.PlutusScriptWitness
-            Plutus.SPlutusV4
-            (if useReference then Exp.PReferenceScript reference else Exp.PScript script)
-            Exp.NoScriptDatum
-            datum
-            (Api.ExecutionUnits 0 0)
-      params =
-        exampleProtocolParamsEra Exp.DijkstraEra
-          & L.ppProtocolVersionL .~ L.ProtVer (L.eraProtVerLow @(Exp.LedgerEra Exp.DijkstraEra)) 0
-  guards <- H.evalEither $ Exp.mkTxGuards [(credential, Just witness)]
-  let content =
-        Exp.defaultTxBodyContent
-          & Exp.setTxIns [(input, Exp.AnyKeyWitnessPlaceholder)]
-          & Exp.setTxInsCollateral [collateral]
-          & Exp.setTxInsReference (Exp.TxInsReference [reference | useReference] Set.empty)
-          & Exp.setTxGuards guards
-          & Exp.setTxProtocolParams params
-      funding = L.mkBasicTxOut (Api.toShelleyAddr address) (L.MaryValue (L.Coin 100_000_000) mempty)
-      utxo =
-        L.UTxO $
-          Map.fromList
-            [ (Api.toShelleyTxIn input, funding)
-            , (Api.toShelleyTxIn collateral, funding)
-            ,
-              ( Api.toShelleyTxIn reference
-              , funding & L.referenceScriptTxOutL .~ L.SJust (plutusScriptInEraToScript script)
-              )
-            ]
-      systemStart = Api.SystemStart $ Time.posixSecondsToUTCTime 0
-      epochInfo =
-        Api.LedgerEpochInfo $ Slotting.fixedEpochInfo (Slotting.EpochSize 100) (Slotting.mkSlotLength 1000)
+-- | Evaluate a directly supplied V4 guard and replace its zero execution budget.
+prop_guard_with_script_witness :: Property
+prop_guard_with_script_witness = H.withTests 10 $ H.property $ do
+  script <- H.evalEither alwaysSucceedsGuardScript
+  testInputs <- H.forAll $ genPlutusV4ReferenceScriptGuardTestInputs script
+  (redeemer, guards) <- H.forAll $ genPlutusGuardsWithScriptWitnesses script (Api.ExecutionUnits 0 0)
+  let txBodyContent = guardTopLevelTxBodyContent testInputs & Exp.setTxGuards guards
   (Exp.UnsignedTx tx, _) <-
     H.evalEither $
-      Exp.makeTransactionBodyAutoBalance
-        systemStart
-        epochInfo
-        params
-        mempty
-        mempty
-        utxo
-        content
-        address
-        Nothing
+      autoBalanceTestTransaction (guardTestOutputAddress testInputs) (guardUTxO testInputs) txBodyContent
+  assertEvaluatedGuard redeemer testInputs tx
+  -- Keep the Plutus V4 script in the transaction witnesses; add no reference input.
+  Map.size (tx ^. L.witsTxL . L.scriptTxWitsL) === 1
+  tx ^. L.bodyTxL . L.referenceInputsTxBodyL === Set.empty
+
+-- | Evaluate a V4 reference script without copying it into the transaction witnesses.
+prop_guard_with_reference_script :: Property
+prop_guard_with_reference_script = H.withTests 10 $ H.property $ do
+  script <- H.evalEither alwaysSucceedsGuardScript
+  testInputs <- H.forAll $ genPlutusV4ReferenceScriptGuardTestInputs script
+  (redeemer, guards) <-
+    H.forAll $
+      genPlutusGuardsWithReferenceScripts script (guardReferenceInput testInputs) (Api.ExecutionUnits 0 0)
+  let txBodyContent =
+        guardTopLevelTxBodyContent testInputs
+          & Exp.setTxGuards guards
+          & Exp.setTxInsReference (Exp.TxInsReference [guardReferenceInput testInputs] Set.empty)
+  (Exp.UnsignedTx tx, _) <-
+    H.evalEither $
+      autoBalanceTestTransaction (guardTestOutputAddress testInputs) (guardUTxO testInputs) txBodyContent
+  assertEvaluatedGuard redeemer testInputs tx
+  -- Keep the Plutus V4 reference input without copying its script into the witnesses.
+  Map.size (tx ^. L.witsTxL . L.scriptTxWitsL) === 0
+  tx ^. L.bodyTxL . L.referenceInputsTxBodyL
+    === Set.singleton (Api.toShelleyTxIn $ guardReferenceInput testInputs)
+
+-- | Build 'Exp.TxBodyContent' with funding, collateral and test protocol parameters.
+-- The caller adds Plutus V4 script guards and any reference inputs.
+guardTopLevelTxBodyContent
+  :: PlutusV4ReferenceScriptGuardTestInputs -> Exp.TxBodyContent (Exp.LedgerEra Exp.DijkstraEra)
+guardTopLevelTxBodyContent testInputs =
+  Exp.defaultTxBodyContent
+    & Exp.setTxIns [(guardFundingInput testInputs, Exp.AnyKeyWitnessPlaceholder)]
+    & Exp.setTxInsCollateral [guardCollateralInput testInputs]
+    & Exp.setTxProtocolParams dijkstraTestParams
+
+-- | Check Plutus V4 redeemer preservation, measured execution units and minimum fee.
+assertEvaluatedGuard
+  :: Api.HashableScriptData
+  -> PlutusV4ReferenceScriptGuardTestInputs
+  -> L.Tx L.TopTx (Exp.LedgerEra Exp.DijkstraEra)
+  -> H.PropertyT IO ()
+assertEvaluatedGuard expectedRedeemer testInputs tx = do
+  -- The sole Plutus V4 script guard must retain its redeemer at guard index zero.
   (actualDatum, units) <-
     H.evalMaybe
       $ Map.lookup (L.DijkstraGuarding $ L.AsIx 0)
       $ Alonzo.unRedeemers
       $ tx ^. L.witsTxL . L.rdmrsTxWitsL
-  actualDatum === Api.toAlonzoData datum
+  -- Evaluation must preserve the redeemer data.
+  actualDatum === Api.toAlonzoData expectedRedeemer
+  -- Replace the zero Plutus V4 budget with positive memory and step costs.
   H.assertWith units $ \u -> L.exUnitsMem u > 0 && L.exUnitsSteps u > 0
-  let minFee = L.calcMinFeeTx utxo params tx 0
+  -- The fee must cover the final body and measured execution units.
+  let minFee = L.calcMinFeeTx (guardUTxO testInputs) dijkstraTestParams def tx 0
   H.annotateShow minFee
   H.assertWith (tx ^. L.bodyTxL . L.feeTxBodyL) (>= minFee)
-  Map.size (tx ^. L.witsTxL . L.scriptTxWitsL) === if useReference then 0 else 1
-  tx ^. L.bodyTxL . L.referenceInputsTxBodyL
-    === Set.fromList [Api.toShelleyTxIn reference | useReference]
 
 paymentGuardCredential :: Api.Hash Api.PaymentKey -> L.Credential L.Guard
 paymentGuardCredential (Api.PaymentKeyHash key) = L.KeyHashObj (coerceKeyRole key)
@@ -2022,22 +2083,23 @@ genGuardEntries = Gen.frequency [(1, pure ([], [])), (4, mixedGuards)]
               <*> genExecutionUnits
           )
 
+-- | Require 5% coverage for each native/Plutus V4 witness form and missing script witnesses.
 coverGuardWitnesses
   :: [(L.Credential L.Guard, Maybe (Exp.ScriptGuardWitness (Exp.LedgerEra Exp.DijkstraEra)))]
   -> H.PropertyT IO ()
 coverGuardWitnesses entries = do
   let witnesses = map snd entries
-  H.cover 5 "inline native guards"
+  H.cover 5 "native guards with script witnesses"
     $ not
     $ null [() | Just (Exp.NativeGuardWitness Exp.SScript{}) <- witnesses]
-  H.cover 5 "reference native guards"
+  H.cover 5 "native guards with reference scripts"
     $ not
     $ null [() | Just (Exp.NativeGuardWitness Exp.SReferenceScript{}) <- witnesses]
-  H.cover 5 "inline Plutus V4 guards"
+  H.cover 5 "Plutus V4 guards with script witnesses"
     $ not
     $ null
       [() | Just (Exp.PlutusGuardWitness (Exp.PlutusScriptWitness _ Exp.PScript{} _ _ _)) <- witnesses]
-  H.cover 5 "reference Plutus V4 guards"
+  H.cover 5 "Plutus V4 guards with reference scripts"
     $ not
     $ null
       [ ()

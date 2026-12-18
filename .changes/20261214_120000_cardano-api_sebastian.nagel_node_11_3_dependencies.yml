@@ -1,0 +1,12 @@
+project: cardano-api
+pr: 1438
+kind:
+  - breaking
+description: |
+  Build against cardano-config 4.0, ouroboros-consensus 5.5, ouroboros-network 3.0.0.0, cardano-diffusion 2.0.0.0, cardano-ledger-api 1.16 and cardano-protocol 0.3.
+
+  In `IntroducedInDijkstraPParams`, replace `idRefInputsCostPerMultiAssetPolicy` (`StrictMaybe Coin`) with `idRefInputsCostPerMultiAssetByte` (`StrictMaybe CoinPerByte`). The rate now applies per byte of multi-asset binary overhead in reference inputs.
+
+  Generic code using `SerialiseAsRawBytes` for experimental `SignedTx` or `UnsignedTx` now needs `EncCBOR (MempoolTx e)` and `DecCBOR (Annotator (MempoolTx e))` for the ledger era `e`. `EraCommonConstraints` supplies both.
+
+  `ConsensusProtocol DijkstraEra` now resolves to `Praos2 StandardCrypto` instead of `Praos StandardCrypto`. For Babbage and Conway, update explicit `ChainDepStateProtocol` types from `PraosState` to `PraosState StandardCrypto`.

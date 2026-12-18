@@ -33,6 +33,7 @@ import Cardano.Api.Parser.Text qualified as Api
 import Cardano.Api.Plutus qualified as Script
 import Cardano.Api.Tx (Tx (ShelleyTx), toShelleyTxId)
 
+import Cardano.Base.Bytes (byteArrayFromByteString)
 import Cardano.Ledger.Address qualified as L
 import Cardano.Ledger.Alonzo.TxWits qualified as Alonzo
 import Cardano.Ledger.Api qualified as UnexportedLedger
@@ -41,7 +42,6 @@ import Cardano.Ledger.Conway qualified as L
 import Cardano.Ledger.Core qualified as L
 import Cardano.Ledger.Dijkstra.Genesis (DijkstraGenesis (..))
 import Cardano.Ledger.Dijkstra.TxBody qualified as Dijkstra
-import Cardano.Ledger.Mary.Value qualified as Mary
 import Cardano.Ledger.Plutus.Language qualified as Plutus
 import Cardano.Slotting.EpochInfo qualified as Slotting
 import Cardano.Slotting.Slot qualified as Slotting
@@ -76,6 +76,8 @@ import Test.Gen.Cardano.Api.Typed
   , genTxIn
   , genTxWith
   )
+
+import Test.Cardano.Ledger.Mary.Arbitrary (mkAssetNamePartial)
 
 import Hedgehog (Gen, Property)
 import Hedgehog qualified as H
@@ -303,7 +305,7 @@ prop_makeUnsignedTx_dijkstra_top_level_only_fields = H.property $ do
           & Exp.setTxStartingAccountBalanceIntervals startingIntervals
   Exp.UnsignedTx tx <- H.evalEither $ Exp.makeUnsignedTx Exp.DijkstraEra bodyContent
   let body = tx ^. L.bodyTxL
-  body ^. Dijkstra.requiredTopLevelGuardsL H.=== requiredGuards
+  body ^. Dijkstra.requiredTopLevelGuardsTxBodyL H.=== requiredGuards
   body ^. Dijkstra.startingAccountBalanceIntervalsTxBodyL H.=== startingIntervals
 
 prop_roundtrip_cbor_any_script :: Property
@@ -1065,7 +1067,11 @@ genFundedMultiAssetTx era = do
   tokenQty <- Gen.integral (Range.linear 1 1_000_000)
   let fundingCoin = sendCoin + surplus
       policyId = L.PolicyID $ L.ScriptHash "1c14ee8e58fbcbd48dc7367c95a63fd1d937ba989820015db16ac7e5"
-      multiAsset = L.MultiAsset $ Map.singleton policyId (Map.singleton (Mary.AssetName "testtoken") tokenQty)
+      multiAsset =
+        L.MultiAsset $
+          Map.singleton
+            policyId
+            (Map.singleton (mkAssetNamePartial (byteArrayFromByteString "testtoken")) tokenQty)
       ledgerTxIn = Api.toShelleyTxIn txIn
       fundingTxOut =
         Exp.obtainCommonConstraints era $
@@ -1214,7 +1220,9 @@ genNonAdaUnbalancedTx era = do
       sendValue =
         L.MaryValue sendCoin
           $ L.MultiAsset
-          $ Map.singleton policyId (Map.singleton (Mary.AssetName "testtoken") tokenQty)
+          $ Map.singleton
+            policyId
+            (Map.singleton (mkAssetNamePartial (byteArrayFromByteString "testtoken")) tokenQty)
       sendTxOut =
         Exp.obtainCommonConstraints era
           $ Exp.TxOut
@@ -1247,7 +1255,11 @@ genMinUTxOViolatingTx era = do
   changeAddr <- Api.toShelleyAddr <$> genAddressInEra sbe
   tokenQty <- Gen.integral (Range.linear 1 1_000_000)
   let policyId = L.PolicyID $ L.ScriptHash "1c14ee8e58fbcbd48dc7367c95a63fd1d937ba989820015db16ac7e5"
-      multiAsset = L.MultiAsset $ Map.singleton policyId (Map.singleton (Mary.AssetName "testtoken") tokenQty)
+      multiAsset =
+        L.MultiAsset $
+          Map.singleton
+            policyId
+            (Map.singleton (mkAssetNamePartial (byteArrayFromByteString "testtoken")) tokenQty)
       -- UTxO has plenty of ADA and the same tokens
       fundingValue = L.MaryValue (L.Coin 5_000_000) multiAsset
       ledgerTxIn = Api.toShelleyTxIn txIn

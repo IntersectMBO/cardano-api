@@ -80,6 +80,7 @@ import Cardano.Api.Tx.Internal.Sign
 import Cardano.Api.UTxO (UTxO (..))
 import Cardano.Api.Value.Internal
 
+import Cardano.Base.Bytes (byteArrayToShortByteString)
 import Cardano.Ledger.Alonzo.Core qualified as Ledger
 import Cardano.Ledger.Alonzo.Plutus.Context qualified as Plutus
 import Cardano.Ledger.Alonzo.Scripts qualified as Alonzo
@@ -94,6 +95,7 @@ import Control.Monad (unless, when)
 import Data.Bifunctor (bimap, first, second)
 import Data.Bitraversable (bitraverse)
 import Data.ByteString.Short (ShortByteString)
+import Data.Default.Class (def)
 import Data.Function ((&))
 import Data.List (sortBy)
 import Data.Map.Strict (Map)
@@ -462,7 +464,7 @@ calculateMinTxFee sbe pp utxo txbody keywitcount =
   shelleyBasedEraConstraints sbe $
     case makeSignedTransaction' (toCardanoEra sbe) [] txbody of
       ShelleyTx _ tx ->
-        L.calcMinFeeTx (toLedgerUTxO sbe utxo) pp tx (fromIntegral keywitcount)
+        L.calcMinFeeTx (toLedgerUTxO sbe utxo) pp def tx (fromIntegral keywitcount)
 
 -- | Provide an approximate count of the key witnesses (i.e. signatures)
 -- required for a transaction.
@@ -819,7 +821,7 @@ extractPlutusScriptAndLanguage
   => Alonzo.PlutusScript (ShelleyLedgerEra era)
   -> (PlutusScriptBytes, Plutus.Language)
 extractPlutusScriptAndLanguage p =
-  let bin = Plutus.unPlutusBinary $ Alonzo.plutusScriptBinary p
+  let bin = byteArrayToShortByteString . Plutus.unPlutusBinary $ Alonzo.plutusScriptBinary p
       l = Alonzo.plutusScriptLanguage p
    in (bin, l)
 

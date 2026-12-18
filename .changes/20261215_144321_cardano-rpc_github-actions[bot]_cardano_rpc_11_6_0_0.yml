@@ -1,5 +1,5 @@
 description: Release cardano-rpc 11.6.0.0
 kind:
 - release
-pr: 1440
+pr: 1438
 project: cardano-rpc

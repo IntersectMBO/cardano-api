@@ -35,6 +35,7 @@ import Cardano.Api.Experimental.Certificate
   , StakePoolMetadataValidationError (..)
   )
 
+import Cardano.Base.Bytes (byteArrayFromShortByteString)
 import Cardano.Binary as CBOR
 import Cardano.Crypto.Seed qualified as Crypto
 import Cardano.Ledger.Alonzo.Plutus.TxInfo qualified as Ledger
@@ -338,13 +339,8 @@ examplePlutusWithContext =
     , pwcScript = Language.decodePlutusRunnable defaultVersion examplePlutusScript
     , pwcArgs = examplePlutusScriptArgs
     , pwcExUnits = ExUnits 1 1
-    , pwcLanguageCostModel = defaultLanguageCostModel
+    , pwcCostModel = defaultCostModel
     }
-
-defaultLanguageCostModel :: Plutus.LanguageCostModel Language.PlutusV3
-defaultLanguageCostModel =
-  either (error . ("defaultLanguageCostModel: " <>) . show) id $
-    Plutus.toLanguageCostModel defaultCostModel
 
 defaultCostModel :: Plutus.CostModel
 defaultCostModel =
@@ -363,7 +359,7 @@ examplePlutusScript =
   let cborBytes = Text.encodeUtf8 hexPlutusScriptBytes
    in case deserialiseFromRawBytes (AsPlutusScript AsPlutusScriptV3) cborBytes of
         Left e -> error $ "examplePlutusScript: Failed to decode Plutus script: " <> show e
-        Right (PlutusScriptSerialised script) -> Language.Plutus $ Language.PlutusBinary script
+        Right (PlutusScriptSerialised script) -> Language.Plutus $ Language.PlutusBinary (byteArrayFromShortByteString script)
 
 examplePlutusScriptArgs :: Language.PlutusArgs Language.PlutusV3
 examplePlutusScriptArgs =
