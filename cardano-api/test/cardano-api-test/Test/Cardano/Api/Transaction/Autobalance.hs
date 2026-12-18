@@ -17,6 +17,7 @@ import Cardano.Api.Experimental.Tx qualified as Exp
 import Cardano.Api.Ledger qualified as L
 
 import Cardano.Ledger.Alonzo.Core qualified as L
+import Cardano.Ledger.State qualified as L (mkStakePoolState)
 import Cardano.Slotting.EpochInfo qualified as CS
 import Cardano.Slotting.Slot qualified as CS
 import Cardano.Slotting.Time qualified as CS
@@ -27,11 +28,14 @@ import Data.Bifunctor (first)
 import Data.Default (def)
 import Data.Function
 import Data.Map.Strict qualified as M
+import Data.Set qualified as Set
 import GHC.Exts (IsList (..))
 import Lens.Micro ((.~))
 
+import Test.Gen.Cardano.Api.Experimental (genSignedSubTransaction)
 import Test.Gen.Cardano.Api.Typed
 
+import Test.Cardano.Api.Experimental.Fee.Common (dijkstraTestParams, testEpochInfo)
 import Test.Cardano.Api.Orphans ()
 import Test.Cardano.Api.Transaction.Fixtures
 
@@ -40,7 +44,7 @@ import Hedgehog qualified as H
 import Hedgehog.Extras qualified as H
 import Hedgehog.Gen qualified as Gen
 import Hedgehog.Range qualified as Range
-import Test.Tasty (TestTree, testGroup)
+import Test.Tasty (TestName, TestTree, testGroup)
 import Test.Tasty.Hedgehog (testProperty)
 
 prop_make_transaction_body_autobalance_invariants :: Property
@@ -384,6 +388,240 @@ prop_make_transaction_body_autobalance_when_deregistering_certs = H.property $ d
   mconcat [deregDeposit, txInputsTotalCoin] === mconcat [txOutCoin, fee, changeCoin]
 
   expectedFee === fee
+
+-- Dijkstra pool updates: each case sends the test pool at cost 350 ada plus a new BLS key.
+-- The owner signs only if that changes more than the BLS key against the latest parameters:
+-- those of the last sub-transaction, else of the pending update, else the active ones.
+data PoolUpdateCase = PoolUpdateCase
+  { caseName :: TestName
+  -- ^ Name of the test case.
+  , activeCostAda :: Integer
+  -- ^ Cost of the active pool parameters.
+  , pendingCostAda :: Maybe Integer
+  -- ^ Cost of an update waiting for the next epoch, if any.
+  , subTxCostsAda :: [Integer]
+  -- ^ Costs set by signed sub-transactions, in order.
+  , isOwnerSignatureExpected :: Bool
+  -- ^ Whether the owner is expected to sign.
+  }
+
+poolUpdateCases :: [PoolUpdateCase]
+poolUpdateCases =
+  [ PoolUpdateCase "BLS-only change of the active parameters" 350 Nothing [] False
+  , PoolUpdateCase "the cost differs from the active parameters" 400 Nothing [] True
+  , PoolUpdateCase "BLS-only change of the pending update" 400 (Just 350) [] False
+  , PoolUpdateCase "the last sub-transaction changes the cost" 350 Nothing [350, 400] True
+  , PoolUpdateCase "the last sub-transaction restores the cost" 350 Nothing [400, 350] False
+  ]
+
+-- | Turn the case into ledger values, then check the balancers.
+prop_pool_update_witness_fees
+  :: PoolUpdateCase
+  -- ^ The case to check.
+  -> Property
+prop_pool_update_witness_fees testCase = H.withTests 10 $ H.property $ do
+  fundingTxId <- forAll genTxId
+  poolId <- unStakePoolKeyHash <$> forAll (genVerificationKeyHash AsStakePoolKey)
+  owner <- unStakeKeyHash <$> forAll (genVerificationKeyHash AsStakeKey)
+  blsKey <- toLedgerBlsKey <$> forAll (genSigningKey AsBlsKey)
+  let
+    -- The test pool with one owner, no BLS key and the given cost.
+    poolParams costAda =
+      def
+        { L.sppId = poolId
+        , L.sppOwners = Set.singleton owner
+        , L.sppCost = L.Coin (costAda * 1_000_000)
+        }
+    -- What the ledger knows about the pool before the transaction.
+    knownPoolState =
+      def
+        { L.psStakePools =
+            M.singleton poolId
+              $ L.mkStakePoolState (CS.EpochNo 0) L.SNothing mempty mempty L.SNothing
+              $ poolParams (activeCostAda testCase)
+        , L.psFutureStakePoolParams =
+            maybe mempty (M.singleton poolId . poolParams) (pendingCostAda testCase)
+        }
+    certificate =
+      Exp.makeStakePoolRegistrationCertificate (poolParams 350){L.sppBlsKey = L.SJust blsKey}
+  -- The body is script-valid by default, so these sub-transaction updates apply before it.
+  -- Sub-transaction @index@ spends funding output @index@.
+  subTransactions <-
+    forM (zip [1 ..] (subTxCostsAda testCase)) $ \(index, costAda) -> do
+      let update = Exp.makeStakePoolRegistrationCertificate $ poolParams costAda
+      forAll . genSignedSubTransaction $
+        Exp.defaultSubTxBodyContent
+          & Exp.setTxIns [(TxIn fundingTxId (TxIx index), Exp.AnyKeyWitnessPlaceholder)]
+          & Exp.setTxCertificates
+            (Exp.mkTxCertificates Exp.DijkstraEra [(update, Exp.AnyKeyWitnessPlaceholder)])
+  H.annotateShow knownPoolState
+  -- The operator always signs.
+  checkPoolUpdateFees fundingTxId knownPoolState subTransactions certificate $
+    if isOwnerSignatureExpected testCase then 2 else 1
+
+-- | Balance a transaction that spends funding output 0 and carries the certificate.
+-- Check that the fee pays for exactly the certificate signers plus the input key witnesses.
+-- The old API is checked only without sub-transactions, which it cannot carry.
+checkPoolUpdateFees
+  :: TxId
+  -- ^ Funding transaction. Output 0 funds the transaction, output @i@ funds sub-transaction @i@.
+  -> L.PState (Exp.LedgerEra Exp.DijkstraEra)
+  -- ^ What the ledger knows about the pool.
+  -> [Exp.SignedSubTx]
+  -- ^ Signed sub-transactions, applied in order before the transaction.
+  -> Exp.Certificate (Exp.LedgerEra Exp.DijkstraEra)
+  -- ^ The pool update certificate of the transaction.
+  -> Word
+  -- ^ Certificate signers: 1 (operator) or 2 (operator and owner).
+  -> H.PropertyT IO ()
+checkPoolUpdateFees fundingTxId poolState subTransactions certificate certificateSigners = do
+  when (null subTransactions) $ do
+    BalancedTxBody _ body _ fee <-
+      H.leftFail $
+        makeTransactionBodyAutoBalance
+          ShelleyBasedEraDijkstra
+          testSystemStart
+          testEpochInfo
+          (LedgerProtocolParameters dijkstraTestParams)
+          poolState
+          mempty
+          utxo
+          oldApiBody
+          address
+          Nothing
+    fee === evaluateTransactionFee ShelleyBasedEraDijkstra dijkstraTestParams body keyWitnesses 0 0
+  (tx, balanced) <-
+    H.leftFail $
+      Exp.makeTransactionBodyAutoBalance
+        testSystemStart
+        testEpochInfo
+        dijkstraTestParams
+        poolState
+        mempty
+        (toLedgerUTxO ShelleyBasedEraDijkstra utxo)
+        experimentalBody
+        address
+        Nothing
+  Exp.txFee balanced === Exp.evaluateTransactionFee dijkstraTestParams tx keyWitnesses 0 0
+ where
+  keyWitnesses = certificateSigners + inputKeyWitnesses oldApiBaseBody
+
+  oldApiBaseBody =
+    defaultTxBodyContent ShelleyBasedEraDijkstra
+      & setTxIns [(fundingInput 0, BuildTxWith $ KeyWitness KeyWitnessForSpending)]
+      & setTxProtocolParams (pure $ pure $ LedgerProtocolParameters dijkstraTestParams)
+
+  oldApiBody =
+    oldApiBaseBody
+      & setTxCertificates (mkTxCertificates ShelleyBasedEraDijkstra [(certificate, Nothing)])
+
+  experimentalBody =
+    Exp.defaultTxBodyContent
+      & Exp.setTxIns [(fundingInput 0, Exp.AnyKeyWitnessPlaceholder)]
+      & Exp.setTxProtocolParams dijkstraTestParams
+      & Exp.setTxCertificates
+        (Exp.mkTxCertificates Exp.DijkstraEra [(certificate, Exp.AnyKeyWitnessPlaceholder)])
+      & Exp.setTxSignedSubTransactions subTransactions
+
+  -- One output for the transaction and one for each sub-transaction.
+  utxo =
+    UTxO $
+      fromList
+        [ ( fundingInput index
+          , TxOut
+              address
+              (lovelaceToTxOutValue ShelleyBasedEraDijkstra 100_000_000)
+              TxOutDatumNone
+              ReferenceScriptNone
+          )
+        | index <- [0 .. fromIntegral (length subTransactions)]
+        ]
+
+  fundingInput = TxIn fundingTxId . TxIx
+
+  address = mkKeyHashAddress ShelleyBasedEraDijkstra
+
+-- | Key witnesses the balancers pay for the only input of a body. The ledger counts the
+-- input key, and cardano-api's estimate is added on top, so the input is counted twice.
+inputKeyWitnesses
+  :: TxBodyContent BuildTx era
+  -- ^ Body with one key-witnessed input and no certificates.
+  -> Word
+inputKeyWitnesses body = 1 + estimateTransactionKeyWitnessCount body
+
+-- | Before Dijkstra, pool owners always sign, even when the registration changes nothing.
+-- Both balancers must charge once for the operator and once for each owner.
+prop_conway_pool_registration_witness_fees :: Property
+prop_conway_pool_registration_witness_fees = H.withTests 10 $ H.property $ do
+  fundingTxId <- forAll genTxId
+  poolId <- unStakePoolKeyHash <$> forAll (genVerificationKeyHash AsStakePoolKey)
+  firstOwner <- unStakeKeyHash <$> forAll (genVerificationKeyHash AsStakeKey)
+  secondOwner <- unStakeKeyHash <$> forAll (genVerificationKeyHash AsStakeKey)
+  let poolParams = def{L.sppId = poolId, L.sppOwners = [firstOwner, secondOwner]}
+      -- The pool is already registered, so no deposit is due.
+      -- Its parameters do not change, yet the owners still sign.
+      poolState =
+        def
+          { L.psStakePools =
+              M.singleton poolId $
+                L.mkStakePoolState (CS.EpochNo 0) L.SNothing mempty mempty L.SNothing poolParams
+          }
+      certificate = Exp.makeStakePoolRegistrationCertificate poolParams
+      address = mkKeyHashAddress ShelleyBasedEraConway
+      input = TxIn fundingTxId (TxIx 0)
+      utxo =
+        UTxO
+          [
+            ( input
+            , TxOut
+                address
+                (lovelaceToTxOutValue ShelleyBasedEraConway 100_000_000)
+                TxOutDatumNone
+                ReferenceScriptNone
+            )
+          ]
+      oldApiBaseBody =
+        defaultTxBodyContent ShelleyBasedEraConway
+          & setTxIns [(input, BuildTxWith $ KeyWitness KeyWitnessForSpending)]
+          & setTxProtocolParams (pure $ pure $ LedgerProtocolParameters conwayPParams)
+      oldApiBody =
+        oldApiBaseBody
+          & setTxCertificates (mkTxCertificates ShelleyBasedEraConway [(certificate, Nothing)])
+      experimentalBody =
+        Exp.defaultTxBodyContent
+          & Exp.setTxIns [(input, Exp.AnyKeyWitnessPlaceholder)]
+          & Exp.setTxProtocolParams conwayPParams
+          & Exp.setTxCertificates
+            (Exp.mkTxCertificates Exp.ConwayEra [(certificate, Exp.AnyKeyWitnessPlaceholder)])
+      -- The operator and two owners, plus the input.
+      keyWitnesses = 3 + inputKeyWitnesses oldApiBaseBody
+  BalancedTxBody _ body _ fee <-
+    H.leftFail $
+      makeTransactionBodyAutoBalance
+        ShelleyBasedEraConway
+        testSystemStart
+        testEpochInfo
+        (LedgerProtocolParameters conwayPParams)
+        poolState
+        mempty
+        utxo
+        oldApiBody
+        address
+        Nothing
+  fee === evaluateTransactionFee ShelleyBasedEraConway conwayPParams body keyWitnesses 0 0
+  (tx, balanced) <-
+    H.leftFail $
+      Exp.makeTransactionBodyAutoBalance
+        testSystemStart
+        testEpochInfo
+        conwayPParams
+        poolState
+        mempty
+        (toLedgerUTxO ShelleyBasedEraConway utxo)
+        experimentalBody
+        address
+        Nothing
+  Exp.txFee balanced === Exp.evaluateTransactionFee conwayPParams tx keyWitnesses 0 0
 
 -- | Regression test for: https://github.com/IntersectMBO/cardano-cli/issues/1073
 prop_ensure_gov_actions_are_preserved_by_autobalance :: Property
@@ -770,6 +1008,14 @@ tests =
     , testProperty
         "makeTransactionBodyAutoBalance autobalances when deregistering certificates"
         prop_make_transaction_body_autobalance_when_deregistering_certs
+    , testGroup
+        "Dijkstra pool updates charge once for each required certificate witness"
+        [ testProperty (caseName testCase) (prop_pool_update_witness_fees testCase)
+        | testCase <- poolUpdateCases
+        ]
+    , testProperty
+        "Conway pool re-registration charges the operator and every owner once"
+        prop_conway_pool_registration_witness_fees
     , testProperty
         "Governance actions are preserved by autobalance"
         prop_ensure_gov_actions_are_preserved_by_autobalance
