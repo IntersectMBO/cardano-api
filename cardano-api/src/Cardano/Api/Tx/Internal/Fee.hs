@@ -50,7 +50,9 @@ module Cardano.Api.Tx.Internal.Fee
     -- ** Internal helpers
   , EvalTxExecutionUnitsLog
   , ResolvablePointers (..)
+  , calculateMinLedgerTxFee
   , extractScriptBytesAndLanguage
+  , registeredPoolIds
   , substituteExecutionUnits
   , handleExUnitsErrors
   )
@@ -88,6 +90,7 @@ import Cardano.Ledger.Api qualified as L
 import Cardano.Ledger.Coin qualified as L
 import Cardano.Ledger.Conway.Governance qualified as L
 import Cardano.Ledger.Credential as Ledger (Credential, credKeyHashWitness)
+import Cardano.Ledger.Dijkstra.TxBody qualified as Dijkstra
 import Cardano.Ledger.Keys (asWitness)
 import Cardano.Ledger.Plutus.Language qualified as Plutus
 
@@ -95,9 +98,9 @@ import Control.Monad (unless, when)
 import Data.Bifunctor (bimap, first, second)
 import Data.Bitraversable (bitraverse)
 import Data.ByteString.Short (ShortByteString)
-import Data.Default.Class (def)
 import Data.Function ((&))
 import Data.List (sortBy)
+import Data.List qualified as List
 import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
 import Data.Maybe
@@ -131,11 +134,12 @@ estimateOrCalculateBalancedTxBody
   -> FeeEstimationMode era
   -> L.PParams (ShelleyLedgerEra era)
   -> TxBodyContent BuildTx era
-  -> Set PoolId
+  -> L.PState (ShelleyLedgerEra era)
+  -- ^ Current and pending parameters for pools registered or updated by the transaction.
   -> Map StakeCredential L.Coin
   -> AddressInEra era
   -> Either (AutoBalanceError era) (BalancedTxBody era)
-estimateOrCalculateBalancedTxBody era feeEstMode pparams txBodyContent poolids stakeDelegDeposits changeAddr =
+estimateOrCalculateBalancedTxBody era feeEstMode pparams txBodyContent poolState stakeDelegDeposits changeAddr =
   case feeEstMode of
     CalculateWithSpendableUTxO utxo systemstart ledgerEpochInfo mOverride ->
       first AutoBalanceCalculationError $
@@ -144,7 +148,7 @@ estimateOrCalculateBalancedTxBody era feeEstMode pparams txBodyContent poolids s
           systemstart
           ledgerEpochInfo
           (LedgerProtocolParameters pparams)
-          poolids
+          poolState
           stakeDelegDeposits
           utxo
           txBodyContent
@@ -166,7 +170,7 @@ estimateOrCalculateBalancedTxBody era feeEstMode pparams txBodyContent poolids s
                   w
                   txBodyContent
                   pparams
-                  poolids
+                  (registeredPoolIds poolState)
                   stakeDelegDeposits
                   exUnitsMap
                   totalPotentialCollateral
@@ -456,15 +460,54 @@ calculateMinTxFee
   => ShelleyBasedEra era
   -> Ledger.PParams (ShelleyLedgerEra era)
   -> UTxO era
+  -> L.PState (ShelleyLedgerEra era)
+  -- ^ Current and pending pool parameters used to determine which owners must sign.
   -> TxBody era
   -> Word
-  -- ^ The number of Shelley key witnesses
+  -- ^ Extra key witnesses, including those needed for native scripts.
   -> L.Coin
-calculateMinTxFee sbe pp utxo txbody keywitcount =
+calculateMinTxFee sbe pp utxo poolState txbody keywitcount =
   shelleyBasedEraConstraints sbe $
     case makeSignedTransaction' (toCardanoEra sbe) [] txbody of
       ShelleyTx _ tx ->
-        L.calcMinFeeTx (toLedgerUTxO sbe utxo) pp def tx (fromIntegral keywitcount)
+        calculateMinLedgerTxFee sbe (toLedgerUTxO sbe utxo) pp poolState tx (fromIntegral keywitcount)
+
+calculateMinLedgerTxFee
+  :: forall era
+   . ShelleyBasedEra era
+  -> L.UTxO (ShelleyLedgerEra era)
+  -> L.PParams (ShelleyLedgerEra era)
+  -> L.PState (ShelleyLedgerEra era)
+  -> L.Tx L.TopTx (ShelleyLedgerEra era)
+  -> Int
+  -> L.Coin
+calculateMinLedgerTxFee sbe utxo pp poolState tx extraWitnesses =
+  shelleyBasedEraConstraints sbe $
+    L.calcMinFeeTx utxo pp witnessPoolState tx extraWitnesses
+ where
+  -- Dijkstra checks top-level witnesses after applying valid sub-transactions.
+  -- Deposit calculations still use the original pool state.
+  witnessPoolState :: L.PState (ShelleyLedgerEra era)
+  witnessPoolState = case sbe of
+    ShelleyBasedEraDijkstra
+      | tx ^. L.isPhase2ValidTxL == L.Phase2Valid ->
+          List.foldl'
+            registerPool
+            poolState
+            [ params
+            | subTx <- toList $ tx ^. L.bodyTxL . Dijkstra.subTransactionsTxBodyL
+            , L.RegPoolTxCert params <- toList $ subTx ^. L.bodyTxL . L.certsTxBodyL
+            ]
+    _ -> poolState
+
+  registerPool :: L.PState ledgerEra -> L.StakePoolParams ledgerEra -> L.PState ledgerEra
+  registerPool state params
+    | Map.member poolId (L.psStakePools state) =
+        state{L.psFutureStakePoolParams = Map.insert poolId params (L.psFutureStakePoolParams state)}
+    | otherwise =
+        state{L.psStakePools = Map.insert poolId (stakePoolStateForBalancing params) (L.psStakePools state)}
+   where
+    poolId = L.sppId params
 
 -- | Provide an approximate count of the key witnesses (i.e. signatures)
 -- required for a transaction.
@@ -485,8 +528,8 @@ calculateMinTxFee sbe pp utxo txbody keywitcount =
 -- * Counting inputs and collateral inputs on top of the deduplicated set rather than
 --   against it, because their key hashes are only known from the UTxO. The result stays
 --   an upper bound: the number of inputs is at least the number of input key hashes
---   missing from that set. Use 'calculateMinTxFee' with a 'UTxO' in hand for an exact
---   count.
+--   missing from that set. Use 'calculateMinTxFee' with the 'UTxO' and current
+--   pool state for a more accurate fee.
 --
 -- * Counting one witness per genesis key of a pre-Conway update proposal, on top of
 --   the deduplicated set, because the actual signers are the genesis delegate keys,
@@ -534,9 +577,8 @@ estimateTransactionKeyWitnessCount
         Set.fromList $
           mapMaybe (\(StakeAddress _ credential, _, _) -> credKeyHashWitness credential) withdrawals
 
-    -- The certificate itself decides who must sign, mirroring ledger's
-    -- 'getVKeyWitnessTxCert': a pool registration certificate additionally
-    -- requires every owner to sign, not just the operator.
+    -- For pool registrations, 'getVKeyWitnessTxCert' identifies the operator.
+    -- Count the owners separately.
     certificateKeyHashes :: Set (L.KeyHash L.Witness)
     certificateKeyHashes = case txCertificates of
       TxCertificatesNone -> mempty
@@ -547,7 +589,7 @@ estimateTransactionKeyWitnessCount
             | (Exp.Certificate certificate, _) <- toList credWits
             ]
 
-    -- Every owner of a pool registration certificate must also sign.
+    -- Without pool state, conservatively count all owners even for BLS-only updates.
     ownerKeyHashes :: L.EraTxCert ledgerera => L.TxCert ledgerera -> Set (L.KeyHash L.Witness)
     ownerKeyHashes certificate = case certificate of
       L.RegPoolTxCert poolParams -> Set.map asWitness (L.sppOwners poolParams)
@@ -863,6 +905,9 @@ evaluateTransactionBalance sbe pp poolids stakeDelegDeposits utxo (ShelleyTxBody
   lookupDelegDeposit stakeCred =
     Map.lookup (fromShelleyStakeCredential stakeCred) stakeDelegDeposits
 
+registeredPoolIds :: L.PState era -> Set PoolId
+registeredPoolIds = Set.map StakePoolKeyHash . Map.keysSet . L.psStakePools
+
 -- ----------------------------------------------------------------------------
 -- Automated transaction building
 --
@@ -1049,9 +1094,8 @@ makeTransactionBodyAutoBalance
   -> SystemStart
   -> LedgerEpochInfo
   -> LedgerProtocolParameters era
-  -> Set PoolId
-  -- ^ The set of registered stake pools, being
-  --   unregistered in this transaction.
+  -> L.PState (ShelleyLedgerEra era)
+  -- ^ Current and pending parameters for pools registered or updated by the transaction.
   -> Map StakeCredential L.Coin
   -- ^ The map of all deposits for stake credentials that are being
   --   unregistered in this transaction
@@ -1068,7 +1112,7 @@ makeTransactionBodyAutoBalance
   systemstart
   history
   lpp@(LedgerProtocolParameters pp)
-  poolids
+  poolState
   stakeDelegDeposits
   utxo
   txbodycontent
@@ -1090,8 +1134,9 @@ makeTransactionBodyAutoBalance
       -- 4. balance the transaction and update tx change output
 
       txbodyForChange <- first TxBodyError $ createTransactionBody sbe txbodycontent
-      let initialChangeTxOutValue =
-            evaluateTransactionBalance sbe pp poolids stakeDelegDeposits utxo txbodyForChange
+      let poolIds = registeredPoolIds poolState
+          initialChangeTxOutValue =
+            evaluateTransactionBalance sbe pp poolIds stakeDelegDeposits utxo txbodyForChange
           initialChangeTxOut =
             TxOut
               changeaddr
@@ -1160,11 +1205,14 @@ makeTransactionBodyAutoBalance
       -- NB: This has the potential to over estimate the fees because estimateTransactionKeyWitnessCount
       -- makes the conservative assumption that all inputs are from distinct
       -- addresses.
+      -- The ledger determines certificate witnesses from the transaction and pool state.
       let nkeys =
             fromMaybe
-              (estimateTransactionKeyWitnessCount txbodycontent1)
+              ( estimateTransactionKeyWitnessCount
+                  (setTxCertificates TxCertificatesNone txbodycontent1)
+              )
               mnkeys
-          fee = calculateMinTxFee sbe pp utxo txbody1 nkeys
+          fee = calculateMinTxFee sbe pp utxo poolState txbody1 nkeys
       (retColl, reqCol) <-
         forEraInEon
           (convert sbe)
@@ -1202,7 +1250,7 @@ makeTransactionBodyAutoBalance
               , txReturnCollateral = retColl
               , txTotalCollateral = reqCol
               }
-      let balance = evaluateTransactionBalance sbe pp poolids stakeDelegDeposits utxo txbody2
+      let balance = evaluateTransactionBalance sbe pp poolIds stakeDelegDeposits utxo txbody2
           balanceTxOut = TxOut changeaddr balance TxOutDatumNone ReferenceScriptNone
       first (uncurry TxBodyErrorMinUTxONotMet)
         . mapM_ (checkMinUTxOValue sbe pp)

@@ -26,6 +26,7 @@ import Cardano.Slotting.Slot qualified as Slotting
 import Cardano.Slotting.Time qualified as Slotting
 
 import Data.ByteString qualified as B
+import Data.Default (def)
 import Data.Map.Strict qualified as Map
 import Data.Time.Clock.POSIX qualified as Time
 import GHC.Exts (fromList)
@@ -87,7 +88,7 @@ prop_makeTransactionBodyAutoBalance_fails_on_collateral_without_plutus = H.prope
     systemStart
     epochInfo
     exampleProtocolParams
-    mempty
+    def
     mempty
     utxo
     txBodyContent
@@ -233,7 +234,7 @@ prop_makeTransactionBodyAutoBalance_return_collateral_with_tokens_below_min_utxo
     systemStart
     epochInfo
     ledgerPParams
-    mempty
+    def
     mempty
     utxo
     txBodyContent
@@ -323,7 +324,7 @@ prop_makeTransactionBodyAutoBalance_folds_dust_into_total_collateral = H.propert
         systemStart
         epochInfo
         ledgerPParams
-        mempty
+        def
         mempty
         utxo
         txBodyContent

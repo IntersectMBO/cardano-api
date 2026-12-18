@@ -651,14 +651,10 @@ module Cardano.Api.Tx
     -- 4. Protocol parameters for the current era, accessible through the 'QueryProtocolParameters'
     -- query defined in "Cardano.Api.Query.Internal.Type.QueryInMode". Assume this is stored in the @exampleProtocolParams@ variable.
     --
-    -- 5. For stake pool and gov actions, additional data is requried:
+    -- 5. Pass the transaction's inputs and certificates to @queryStateForBalancedTx@ in "Cardano.Api.Query" to obtain:
     --
-    --      * The set of registered stake pools being unregistered in this transaction
-    --      * The map of all deposits associated with stake credentials being unregistered in this transaction
-    --      * The map of all deposits associated with DRep credentials being unregistered in this transaction.
-    --
-    --    For this example, no stake pool deregistration or governance actions are considered, so 'mempty' is used
-    --    for the corresponding parameters.
+    --      * @poolState@, including current and pending parameters for pools the transaction updates.
+    --      * @stakeDeposits@, the deposits for stake credentials the transaction deregisters.
     --
     -- 6. UTXO set being spent -- the full UTXO set can be obtained using the 'QueryUTxO' query
     -- from "Cardano.Api.Query.Internal.Type.QueryInMode". Assume this is stored in the @utxoToUse@ variable.
@@ -709,9 +705,8 @@ module Cardano.Api.Tx
     --      exampleSystemStart
     --      exampleLedgerEpochInfo
     --      (Api.LedgerProtocolParameters exampleProtocolParams)
-    --      mempty
-    --      mempty
-    --      mempty
+    --      poolState
+    --      stakeDeposits
     --      utxoToUse
     --      txBodyContent
     --      exampleChangeAddress

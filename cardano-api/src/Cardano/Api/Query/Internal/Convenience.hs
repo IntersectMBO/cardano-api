@@ -1,5 +1,6 @@
 {-# LANGUAGE DataKinds #-}
 {-# LANGUAGE DerivingStrategies #-}
+{-# LANGUAGE GADTs #-}
 {-# LANGUAGE GeneralizedNewtypeDeriving #-}
 {-# LANGUAGE NamedFieldPuns #-}
 {-# LANGUAGE PartialTypeSignatures #-}
@@ -21,13 +22,15 @@ module Cardano.Api.Query.Internal.Convenience
 where
 
 import Cardano.Api.Address
-import Cardano.Api.Certificate.Internal
+import Cardano.Api.Certificate.Internal (stakePoolStateForBalancing)
 import Cardano.Api.Consensus.Internal.Mode
 import Cardano.Api.Era
 import Cardano.Api.Error
 import Cardano.Api.Experimental qualified as Exp
 import Cardano.Api.Experimental.Tx.Internal.Certificate (filterUnRegCreds, filterUnRegDRepCreds)
 import Cardano.Api.IO
+import Cardano.Api.Key.Internal (Hash (StakePoolKeyHash))
+import Cardano.Api.Ledger.Internal.Reexport qualified as L
 import Cardano.Api.Monad.Error
 import Cardano.Api.Network.IPC
 import Cardano.Api.Network.Internal.NetworkId
@@ -38,21 +41,20 @@ import Cardano.Api.Query.Internal.Type.QueryInMode
 import Cardano.Api.Tx.Internal.Body
 import Cardano.Api.UTxO (UTxO (..))
 
-import Cardano.Ledger.Coin qualified as L
+import Cardano.Ledger.Api.State.Query qualified as L
+import Cardano.Ledger.Binary (DecoderError)
 import Cardano.Ledger.Conway.State (ChainAccountState (..), DRepState (..))
-import Cardano.Ledger.Credential qualified as L
-import Cardano.Ledger.Keys qualified as L
 import Ouroboros.Consensus.HardFork.Combinator.AcrossEras (EraMismatch (..))
 import Ouroboros.Network.Protocol.LocalStateQuery.Type (Target (..))
 
 import Control.Exception.Safe (SomeException, displayException)
 import Control.Monad
 import Data.Bifunctor (first)
+import Data.Default.Class (def)
 import Data.Function ((&))
 import Data.Map (Map)
 import Data.Map qualified as Map
 import Data.Maybe (mapMaybe)
-import Data.Set (Set)
 import GHC.Exts (IsList (..), IsString (..))
 
 data QueryConvenienceError
@@ -60,6 +62,7 @@ data QueryConvenienceError
   | QueryEraMismatch EraMismatch
   | ByronEraNotSupported
   | QceUnsupportedNtcVersion !UnsupportedNtcVersionError
+  | QcePoolStateDecodeError !DecoderError
   | QceUnexpectedException !SomeException
   deriving Show
 
@@ -87,6 +90,8 @@ renderQueryConvenienceError (QceUnsupportedNtcVersion (UnsupportedNtcVersionErro
     <> ".\n"
     <> "Probably either the client or the node is out-of-date.\n"
     <> "Later node versions support later node-to-client protocol versions (but development protocol versions are not enabled in the node by default)."
+renderQueryConvenienceError (QcePoolStateDecodeError e) =
+  "Failed to decode stake pool state: " <> textShow e
 renderQueryConvenienceError (QceUnexpectedException e) =
   "Unexpected exception while processing query:\n" <> fromString (displayException e)
 
@@ -95,11 +100,15 @@ newtype TxCurrentTreasuryValue = TxCurrentTreasuryValue {unTxCurrentTreasuryValu
 
 -- | A convenience function to query the relevant information, from
 -- the local node, for Cardano.Api.Tx.Internal.Convenience.constructBalancedTx
+--
+-- The returned 'L.PState' contains only the current and pending pool
+-- parameters needed to balance the supplied certificates.
 queryStateForBalancedTx
   :: ()
   => CardanoEra era
   -> [TxIn]
   -> [Exp.Certificate (ShelleyLedgerEra era)]
+  -- ^ Include sub-transaction certificates with 'Exp.getAllTxCertificates'.
   -> LocalStateQueryExpr
        block
        point
@@ -112,7 +121,7 @@ queryStateForBalancedTx
            , LedgerProtocolParameters era
            , EraHistory
            , SystemStart
-           , Set PoolId
+           , L.PState (ShelleyLedgerEra era)
            , Map StakeCredential L.Coin
            , Map (L.Credential L.DRepRole) (L.CompactForm L.Coin)
            , Maybe (Featured ConwayEraOnwards era TxCurrentTreasuryValue)
@@ -125,6 +134,7 @@ queryStateForBalancedTx era allTxIns certs = runExceptT $ do
 
   let stakeCreds = fromList $ mapMaybe (filterUnRegCreds sbe) certs
       drepCreds = fromList $ mapMaybe (filterUnRegDRepCreds sbe) certs
+      poolIds = fromList [StakePoolKeyHash (L.sppId p) | Exp.Certificate (L.RegPoolTxCert p) <- certs]
 
   -- Query execution
   utxo <-
@@ -145,10 +155,16 @@ queryStateForBalancedTx era allTxIns certs = runExceptT $ do
     lift querySystemStart
       & onLeft (left . QceUnsupportedNtcVersion)
 
-  stakePools <-
-    lift (queryStakePools sbe)
-      & onLeft (left . QceUnsupportedNtcVersion)
-      & onLeft (left . QueryEraMismatch)
+  poolState <-
+    if null poolIds
+      then pure def
+      else do
+        serialised <-
+          lift (querySbe sbe (QueryPoolState (Just poolIds)))
+            & onLeft (left . QceUnsupportedNtcVersion)
+            & onLeft (left . QueryEraMismatch)
+        PoolState result <- liftEither $ first QcePoolStateDecodeError (decodePoolState sbe serialised)
+        pure $ poolStateForBalancing result
 
   stakeDelegDeposits <-
     monoidForEraInEonA era $ \beo ->
@@ -186,11 +202,18 @@ queryStateForBalancedTx era allTxIns certs = runExceptT $ do
     , LedgerProtocolParameters pparams
     , eraHistory
     , systemStart
-    , stakePools
+    , poolState
     , stakeDelegDeposits
     , drepDelegDeposits
     , featuredTxTreasuryValueM
     )
+
+poolStateForBalancing :: L.QueryPoolStateResult era -> L.PState era
+poolStateForBalancing result =
+  def
+    { L.psStakePools = Map.map stakePoolStateForBalancing $ L.qpsrStakePoolParams result
+    , L.psFutureStakePoolParams = L.qpsrFutureStakePoolParams result
+    }
 
 -- | Query the node to determine which era it is in.
 determineEra

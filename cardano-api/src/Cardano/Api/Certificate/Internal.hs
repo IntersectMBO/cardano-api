@@ -15,6 +15,7 @@ module Cardano.Api.Certificate.Internal
   , toShelleyPoolParams
   , fromShelleyPoolParams
   , fromShelleyStakePoolState
+  , stakePoolStateForBalancing
   )
 where
 
@@ -241,3 +242,8 @@ fromShelleyStakePoolState
   -> StakePoolParameters
 fromShelleyStakePoolState networkId poolId =
   fromShelleyPoolParams . Ledger.stakePoolStateToStakePoolParams networkId poolId
+
+-- The owner check ignores BLS keys, their registration epochs, deposits and delegators.
+stakePoolStateForBalancing :: Ledger.StakePoolParams era -> Ledger.StakePoolState
+stakePoolStateForBalancing =
+  Ledger.mkStakePoolState (Ledger.EpochNo 0) Ledger.SNothing mempty mempty Ledger.SNothing
