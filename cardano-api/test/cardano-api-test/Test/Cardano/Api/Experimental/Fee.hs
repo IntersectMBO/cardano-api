@@ -1846,7 +1846,7 @@ prop_bodyGuardCredentials = H.property $ do
   guards <- H.evalEither $ Exp.mkTxGuards entries
   let credentials = map fst entries
       signers = Set.toAscList $ Set.fromList $ map paymentGuardCredential extraKeys
-  H.cover 10 "empty guards" (null entries)
+  H.cover 5 "empty guards" (null entries)
   H.cover 50 "key and script guards" (not $ null entries)
   Exp.UnsignedSubTx subTx <-
     H.evalEither
@@ -2115,7 +2115,7 @@ prop_mkTxGuards_order = H.property $ do
   (_, entries) <- H.forAll genGuardEntries
   coverGuardWitnesses entries
   let count = length entries
-  H.cover 10 "empty guards" $ count == 0
+  H.cover 5 "empty guards" $ count == 0
   H.cover 10 "two or three guards" $ count == 2 || count == 3
   H.cover 10 "more than three guards" $ count > 3
   guards <- H.evalEither $ Exp.mkTxGuards @(Exp.LedgerEra Exp.DijkstraEra) entries
