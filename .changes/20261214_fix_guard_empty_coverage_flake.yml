@@ -1,5 +1,0 @@
-project: cardano-api
-pr: 1439
-kind:
-  - test
-description: Fix flaky guard property tests that failed at random in about 1 in 430 runs because the "empty guards" coverage threshold was too high for the generator.

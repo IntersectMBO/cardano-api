@@ -1,6 +1,0 @@
-project: cardano-api
-pr: 1438
-kind:
-  - bugfix
-description: |
-  LocalTxMonitor clients again see whether a Dijkstra transaction in the mempool is phase-2 valid: the `TxInMode` they receive keeps the node's `is_valid` verdict, which CIP-0167 removes from the Dijkstra submission format. Monitoring a Dijkstra mempool needs a node with ouroboros-consensus#2578; against an older node, `next-tx` cannot decode the reply and the connection drops.
