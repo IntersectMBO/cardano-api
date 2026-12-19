@@ -1,5 +1,9 @@
 # Changelog for cardano-rpc
 
+## 11.6.0.1 -- 2026-12-19
+
+Support and require compilation against cardano-api 11.14.
+
 ## 11.6.0.0 -- 2026-12-15
 
 - On macOS, `WaitForTx` streams could end with `DEADLINE_EXCEEDED` right after their first update, instead of only after 10 minutes without an update, and the cached Shelley genesis expired at once, so each query that needed it read the file again. Linux and Windows were not affected.
