@@ -84,6 +84,7 @@ import Cardano.Api.Value.Internal
   , multiAssetToPolicyAssets
   )
 
+import Cardano.Base.Bytes (byteArrayToShortByteString)
 import Cardano.Ledger.Alonzo.Plutus.Context qualified as L
   ( EraPlutusContext (..)
   , SupportedPlutusRunnable (..)
@@ -392,7 +393,7 @@ viewBody era tx topTxOnly =
               DijkstraEra -> toList (body ^. L.guardsTxBodyL)
           , bvRequiredTopLevelGuards = case era of
               ConwayEra -> mempty
-              DijkstraEra -> body ^. L.requiredTopLevelGuardsL
+              DijkstraEra -> body ^. L.requiredTopLevelGuardsTxBodyL
           , bvDirectDeposits = case era of
               ConwayEra -> L.DirectDeposits mempty
               DijkstraEra -> body ^. L.directDepositsTxBodyL
@@ -467,7 +468,8 @@ undecodedAuxPlutusScripts scripts =
 undecodedPlutusScript :: Plutus.Language -> Plutus.PlutusBinary -> UndecodedPlutusScript
 undecodedPlutusScript language (Plutus.PlutusBinary bytes) =
   case fromAlonzoLanguage language of
-    AnyPlutusScriptVersion version -> UndecodedPlutusScript version (PlutusScriptSerialised bytes)
+    AnyPlutusScriptVersion version ->
+      UndecodedPlutusScript version (PlutusScriptSerialised (byteArrayToShortByteString bytes))
 
 -- | The body item a resolved redeemer pointer points at.
 viewRedeemerItem

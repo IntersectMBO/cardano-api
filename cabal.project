@@ -13,8 +13,8 @@ repository cardano-haskell-packages
 -- See CONTRIBUTING for information about these, including some Nix commands
 -- you need to run if you change them
 index-state:
-  , hackage.haskell.org 2026-09-29T11:48:37Z
-  , cardano-haskell-packages 2026-12-16T19:08:25Z
+  , hackage.haskell.org 2026-12-17T08:38:45Z
+  , cardano-haskell-packages 2026-12-19T22:58:48Z
 
 packages:
     cardano-api
@@ -54,6 +54,9 @@ if os(windows)
 constraints:
   -- haskell.nix patch does not work for 1.6.8
   , any.crypton-x509-system (< 1.6.8 || >= 1.7)
+  -- ghc-paths 0.1.0.13 switched to build-type: Hooks, which haskell.nix builds
+  -- as a plain Setup.hs that sees both GHC 9.6's Cabal 3.10 and Cabal 3.16.
+  , any.ghc-paths < 0.1.0.13
 
 -- WASM compilation specific
 
@@ -142,24 +145,9 @@ if arch(wasm32)
 -- Do NOT add more source-repository-package stanzas here unless they are strictly
 -- temporary! Please read the section in CONTRIBUTING about updating dependencies.
 
--- Needed for all ghc versions due to added aeson >= 2.3 bound.
-allow-newer:
-  , cborg-json:aeson
-  , criterion-measurement:aeson
-  , deriving-aeson:aeson
-  , grapesy:aeson
-  , grpc-spec:aeson
-  , hedgehog-extras:aeson
-  , microstache:aeson
-  , monad-control:transformers
-  , http-api-data:text-iso8601
-  -- cardano-addresses-4.0.x bounds crypton < 1.1 but we have 1.1.4
-  , cardano-addresses:crypton
-
 -- cabal-allow-newer begin
 if impl(ghc >=9.14)
   allow-newer:
-    , bytestring-trie:base
     , canonical-json:containers
     , cborg:base
     , cborg:containers
@@ -167,18 +155,8 @@ if impl(ghc >=9.14)
     , compact:base
     , dependent-map:containers
     , dictionary-sharing:containers
-    , diff-containers:base
-    , fs-sim:QuickCheck
-    , grapesy:base
-    , grapesy:containers
-    , grapesy:tls
-    , grpc-spec:base
-    , grpc-spec:containers
     , lens-family:containers
     , lens-family-core:containers
-    , lsm-tree:data-elevator
-    , newtype-generics:base
-    , ordered-containers:containers
     , partial-order:containers
     , safe-wild-cards:template-haskell
     , serdoc-core:template-haskell
@@ -186,6 +164,5 @@ if impl(ghc >=9.14)
     , serialise:containers
     , serialise:time
     , tdigest:base
-    , time-locale-compat:time
     , with-utf8:base
 -- cabal-allow-newer end

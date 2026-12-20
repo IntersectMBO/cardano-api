@@ -7,6 +7,7 @@
 {-# LANGUAGE ScopedTypeVariables #-}
 {-# LANGUAGE StandaloneDeriving #-}
 {-# LANGUAGE TypeOperators #-}
+{-# LANGUAGE ViewPatterns #-}
 
 -- | Transactions in the context of a consensus mode, and other types used in
 -- the transaction submission protocol.
@@ -14,6 +15,7 @@ module Cardano.Api.Consensus.Internal.InMode
   ( -- * Transaction in a consensus mode
     TxInMode (..)
   , fromConsensusGenTx
+  , fromConsensusLocalTxMonitorTx
   , toConsensusGenTx
 
     -- * Transaction id in a consensus mode
@@ -34,6 +36,8 @@ import Cardano.Api.Pretty
 import Cardano.Api.Tx.Internal.Body
 import Cardano.Api.Tx.Internal.Sign
 
+import Cardano.Ledger.MempoolTx.Internal (MempoolTx (UnsafeMkMempoolTx))
+import Cardano.Ledger.Shelley.API qualified as Ledger
 import Cardano.Protocol.Crypto (StandardCrypto)
 import Ouroboros.Consensus.Byron.Ledger qualified as Consensus
 import Ouroboros.Consensus.Cardano.Block qualified as Consensus
@@ -83,26 +87,67 @@ fromConsensusGenTx = \case
   Consensus.HardForkGenTx (Consensus.OneEraGenTx (Z tx')) ->
     TxInByronSpecial tx'
   Consensus.HardForkGenTx (Consensus.OneEraGenTx (S (Z tx'))) ->
-    let Consensus.ShelleyTx _txid shelleyEraTx = tx'
+    let Consensus.ShelleyTx _txid (Ledger.unwrapMempoolTx -> shelleyEraTx) = tx'
      in TxInMode ShelleyBasedEraShelley (ShelleyTx ShelleyBasedEraShelley shelleyEraTx)
   Consensus.HardForkGenTx (Consensus.OneEraGenTx (S (S (Z tx')))) ->
-    let Consensus.ShelleyTx _txid shelleyEraTx = tx'
+    let Consensus.ShelleyTx _txid (Ledger.unwrapMempoolTx -> shelleyEraTx) = tx'
      in TxInMode ShelleyBasedEraAllegra (ShelleyTx ShelleyBasedEraAllegra shelleyEraTx)
   Consensus.HardForkGenTx (Consensus.OneEraGenTx (S (S (S (Z tx'))))) ->
-    let Consensus.ShelleyTx _txid shelleyEraTx = tx'
+    let Consensus.ShelleyTx _txid (Ledger.unwrapMempoolTx -> shelleyEraTx) = tx'
      in TxInMode ShelleyBasedEraMary (ShelleyTx ShelleyBasedEraMary shelleyEraTx)
   Consensus.HardForkGenTx (Consensus.OneEraGenTx (S (S (S (S (Z tx')))))) ->
-    let Consensus.ShelleyTx _txid shelleyEraTx = tx'
+    let Consensus.ShelleyTx _txid (Ledger.unwrapMempoolTx -> shelleyEraTx) = tx'
      in TxInMode ShelleyBasedEraAlonzo (ShelleyTx ShelleyBasedEraAlonzo shelleyEraTx)
   Consensus.HardForkGenTx (Consensus.OneEraGenTx (S (S (S (S (S (Z tx'))))))) ->
-    let Consensus.ShelleyTx _txid shelleyEraTx = tx'
+    let Consensus.ShelleyTx _txid (Ledger.unwrapMempoolTx -> shelleyEraTx) = tx'
      in TxInMode ShelleyBasedEraBabbage (ShelleyTx ShelleyBasedEraBabbage shelleyEraTx)
   Consensus.HardForkGenTx (Consensus.OneEraGenTx (S (S (S (S (S (S (Z tx')))))))) ->
-    let Consensus.ShelleyTx _txid shelleyEraTx = tx'
+    let Consensus.ShelleyTx _txid (Ledger.unwrapMempoolTx -> shelleyEraTx) = tx'
      in TxInMode ShelleyBasedEraConway (ShelleyTx ShelleyBasedEraConway shelleyEraTx)
   Consensus.HardForkGenTx (Consensus.OneEraGenTx (S (S (S (S (S (S (S (Z tx'))))))))) ->
-    let Consensus.ShelleyTx _txid shelleyEraTx = tx'
+    let Consensus.ShelleyTx _txid (Ledger.unwrapMempoolTx -> shelleyEraTx) = tx'
      in TxInMode ShelleyBasedEraDijkstra (ShelleyTx ShelleyBasedEraDijkstra shelleyEraTx)
+
+-- | Convert a transaction served by the LocalTxMonitor mini protocol.
+--
+-- Before Dijkstra the node serves the submission form, which carries the
+-- @is_valid@ flag from Alonzo on, and the transaction is converted exactly as
+-- 'fromConsensusGenTx' does. CIP-0167 removes the flag from the submission
+-- form, so from Dijkstra on the node serves the block form instead, which
+-- carries its phase-2 verdict: the resulting 'Tx' keeps the @is_valid@ flag.
+fromConsensusLocalTxMonitorTx
+  :: ()
+  => Consensus.CardanoBlock StandardCrypto ~ block
+  => Consensus.LocalTxMonitorTx block
+  -> TxInMode
+fromConsensusLocalTxMonitorTx = \case
+  Consensus.HardForkLocalTxMonitorTx
+    (Consensus.OneEraLocalTxMonitorTx (Z (Consensus.ByronLocalTxMonitorTx tx'))) ->
+      TxInByronSpecial tx'
+  Consensus.HardForkLocalTxMonitorTx
+    (Consensus.OneEraLocalTxMonitorTx (S (Z (Consensus.ShelleyLocalTxMonitorTx tx')))) ->
+      TxInMode ShelleyBasedEraShelley (ShelleyTx ShelleyBasedEraShelley (Ledger.unwrapMempoolTx tx'))
+  Consensus.HardForkLocalTxMonitorTx
+    (Consensus.OneEraLocalTxMonitorTx (S (S (Z (Consensus.ShelleyLocalTxMonitorTx tx'))))) ->
+      TxInMode ShelleyBasedEraAllegra (ShelleyTx ShelleyBasedEraAllegra (Ledger.unwrapMempoolTx tx'))
+  Consensus.HardForkLocalTxMonitorTx
+    (Consensus.OneEraLocalTxMonitorTx (S (S (S (Z (Consensus.ShelleyLocalTxMonitorTx tx')))))) ->
+      TxInMode ShelleyBasedEraMary (ShelleyTx ShelleyBasedEraMary (Ledger.unwrapMempoolTx tx'))
+  Consensus.HardForkLocalTxMonitorTx
+    (Consensus.OneEraLocalTxMonitorTx (S (S (S (S (Z (Consensus.ShelleyLocalTxMonitorTx tx'))))))) ->
+      TxInMode ShelleyBasedEraAlonzo (ShelleyTx ShelleyBasedEraAlonzo (Ledger.unwrapMempoolTx tx'))
+  Consensus.HardForkLocalTxMonitorTx
+    (Consensus.OneEraLocalTxMonitorTx (S (S (S (S (S (Z (Consensus.ShelleyLocalTxMonitorTx tx')))))))) ->
+      TxInMode ShelleyBasedEraBabbage (ShelleyTx ShelleyBasedEraBabbage (Ledger.unwrapMempoolTx tx'))
+  Consensus.HardForkLocalTxMonitorTx
+    (Consensus.OneEraLocalTxMonitorTx (S (S (S (S (S (S (Z (Consensus.ShelleyLocalTxMonitorTx tx'))))))))) ->
+      TxInMode ShelleyBasedEraConway (ShelleyTx ShelleyBasedEraConway (Ledger.unwrapMempoolTx tx'))
+  -- Dijkstra: the block form, phase-2 flag included, no mempool wrapper.
+  Consensus.HardForkLocalTxMonitorTx
+    ( Consensus.OneEraLocalTxMonitorTx
+        (S (S (S (S (S (S (S (Z (Consensus.ShelleyLocalTxMonitorTx tx')))))))))
+      ) ->
+      TxInMode ShelleyBasedEraDijkstra (ShelleyTx ShelleyBasedEraDijkstra tx')
 
 toConsensusGenTx
   :: ()
@@ -114,31 +159,31 @@ toConsensusGenTx (TxInByronSpecial gtx) =
 toConsensusGenTx (TxInMode ShelleyBasedEraShelley (ShelleyTx _ tx)) =
   Consensus.HardForkGenTx (Consensus.OneEraGenTx (S (Z tx')))
  where
-  tx' = Consensus.mkShelleyTx tx
+  tx' = Consensus.mkShelleyTx (UnsafeMkMempoolTx tx)
 toConsensusGenTx (TxInMode ShelleyBasedEraAllegra (ShelleyTx _ tx)) =
   Consensus.HardForkGenTx (Consensus.OneEraGenTx (S (S (Z tx'))))
  where
-  tx' = Consensus.mkShelleyTx tx
+  tx' = Consensus.mkShelleyTx (UnsafeMkMempoolTx tx)
 toConsensusGenTx (TxInMode ShelleyBasedEraMary (ShelleyTx _ tx)) =
   Consensus.HardForkGenTx (Consensus.OneEraGenTx (S (S (S (Z tx')))))
  where
-  tx' = Consensus.mkShelleyTx tx
+  tx' = Consensus.mkShelleyTx (UnsafeMkMempoolTx tx)
 toConsensusGenTx (TxInMode ShelleyBasedEraAlonzo (ShelleyTx _ tx)) =
   Consensus.HardForkGenTx (Consensus.OneEraGenTx (S (S (S (S (Z tx'))))))
  where
-  tx' = Consensus.mkShelleyTx tx
+  tx' = Consensus.mkShelleyTx (UnsafeMkMempoolTx tx)
 toConsensusGenTx (TxInMode ShelleyBasedEraBabbage (ShelleyTx _ tx)) =
   Consensus.HardForkGenTx (Consensus.OneEraGenTx (S (S (S (S (S (Z tx')))))))
  where
-  tx' = Consensus.mkShelleyTx tx
+  tx' = Consensus.mkShelleyTx (UnsafeMkMempoolTx tx)
 toConsensusGenTx (TxInMode ShelleyBasedEraConway (ShelleyTx _ tx)) =
   Consensus.HardForkGenTx (Consensus.OneEraGenTx (S (S (S (S (S (S (Z tx'))))))))
  where
-  tx' = Consensus.mkShelleyTx tx
+  tx' = Consensus.mkShelleyTx (UnsafeMkMempoolTx tx)
 toConsensusGenTx (TxInMode ShelleyBasedEraDijkstra (ShelleyTx _ tx)) =
   Consensus.HardForkGenTx (Consensus.OneEraGenTx (S (S (S (S (S (S (S (Z tx')))))))))
  where
-  tx' = Consensus.mkShelleyTx tx
+  tx' = Consensus.mkShelleyTx (UnsafeMkMempoolTx tx)
 
 -- ----------------------------------------------------------------------------
 -- Transaction ids in the context of a consensus mode

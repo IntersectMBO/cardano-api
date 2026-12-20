@@ -8,7 +8,8 @@ module Cardano.Api.Value
   , PolicyId (..)
   , parsePolicyId
   , scriptPolicyId
-  , AssetName (..)
+  , AssetName
+  , mkAssetName
   , parseAssetName
   , AssetId (..)
   , parseAssetId
@@ -31,6 +32,7 @@ module Cardano.Api.Value
 
     -- ** Ada \/ L.Coin specifically
   , Lovelace
+  , ada
   , quantityToLovelace
   , lovelaceToQuantity
   , selectLovelace

@@ -48,6 +48,7 @@ prop_conway_missing_collateral :: Property
 prop_conway_missing_collateral = H.propertyOnce $ do
   envelope <- H.evalIO $ BS.readFile "test/cardano-api-test/files/input/plutus/v3.alwaysTrue.json"
   Exp.AnyPlutusScript script <- H.evalEither $ Exp.readAnyScriptBytes Exp.ConwayEra envelope
+  assetName <- Api.mkAssetName "token"
   let scriptHash = P.hashPlutusScriptInEra script
       witness =
         Exp.AnyScriptWitnessPlutus
@@ -65,7 +66,7 @@ prop_conway_missing_collateral = H.propertyOnce $ do
             ( Exp.TxMintValue $
                 Map.singleton
                   (Api.PolicyId $ Api.ScriptHash scriptHash)
-                  (fromList [(Api.UnsafeAssetName "token", 1)], witness)
+                  (fromList [(assetName, 1)], witness)
             )
       params = exampleProtocolParamsEra Exp.ConwayEra
       address =

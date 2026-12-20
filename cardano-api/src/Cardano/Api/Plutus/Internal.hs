@@ -22,6 +22,7 @@ import Cardano.Api.Tx.Internal.Body (ScriptWitnessIndex (..), toScriptIndex)
 import Cardano.Api.Tx.Internal.Sign (Tx (..))
 import Cardano.Api.UTxO (UTxO)
 
+import Cardano.Base.Bytes (byteArrayToByteString)
 import Cardano.Ledger.Alonzo.UTxO qualified as Alonzo
 import Cardano.Ledger.Binary.Encoding (serialize')
 import Cardano.Ledger.Binary.Plain (serializeAsHexText)
@@ -32,7 +33,6 @@ import PlutusLedgerApi.V1 qualified as Plutus
 
 import Data.Bifunctor (Bifunctor (..))
 import Data.ByteString.Base64 qualified as B64
-import Data.ByteString.Short qualified as BSS
 import Data.Map (Map)
 import Data.Map qualified as Map
 import Data.Text (Text)
@@ -74,7 +74,7 @@ renderDebugPlutusFailure dpf =
       binaryScript = case pwc of
         Plutus.PlutusWithContext{Plutus.pwcScript = scr} ->
           let Plutus.Plutus bytes = Plutus.plutusFromRunnable scr
-           in Text.decodeUtf8 . B64.encode . BSS.fromShort $ Plutus.unPlutusBinary bytes
+           in Text.decodeUtf8 . B64.encode . byteArrayToByteString $ Plutus.unPlutusBinary bytes
    in Text.unlines
         [ "Script hash: " <> serializeAsHexText (Plutus.pwcScriptHash pwc)
         , "Script language: " <> Text.pack (show lang)

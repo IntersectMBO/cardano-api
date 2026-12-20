@@ -47,7 +47,6 @@ import Cardano.Crypto qualified as Byron (hashHexF, unProtocolMagicId)
 import Cardano.Ledger.Alonzo.Genesis qualified as L
 import Cardano.Ledger.Api qualified as L
 import Cardano.Ledger.BaseTypes qualified as L
-import Cardano.Ledger.Conway.PParams qualified as L
 import Cardano.Ledger.Shelley.Genesis qualified as L
 
 import RIO

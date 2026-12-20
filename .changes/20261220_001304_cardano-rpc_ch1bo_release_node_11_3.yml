@@ -1,0 +1,5 @@
+description: Release of api and rpc
+kind:
+- release
+pr: 1438
+project: cardano-rpc

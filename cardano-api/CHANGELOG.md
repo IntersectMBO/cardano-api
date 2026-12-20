@@ -1,5 +1,43 @@
 # Changelog for cardano-api
 
+## 11.14.0.0 -- 2026-12-19
+
+- Add `queryStakePoolState` and `queryLeiosCommittee`, backed by the new `QueryStakePoolState` and `QueryLeiosCommittee` constructors of `QueryInShelleyBasedEra`. Use `IncludeDelegators` to select whether `QueryStakePoolState` includes delegators.
+  (feature, breaking)
+  [PR 1438](https://github.com/intersectmbo/cardano-api/pull/1438)
+
+- Dijkstra automatic balancing now supports signed sub-transactions while preserving their bodies and budgets, and script evaluation includes sub-transaction context. `getAllTxInputs` returns spending, reference and collateral inputs from the top level and its sub-transactions; `getAllTxCertificates` returns their certificates. `getSubTxInputs` and `getSubTxCertificates` read inputs and certificates directly from a signed sub-transaction without constructing an enclosing transaction. Pass these results to `queryStateForBalancedTx` to obtain the UTxO, deposit and pool state needed for balancing. An incomplete UTxO now fails early for both Conway and Dijkstra; duplicate spending inputs across the top-level transaction and its sub-transactions are also rejected. Automatic balancing requires spending inputs in the top-level transaction and each sub-transaction; empty sub-transactions are reported by ID. Balancing validates signed sub-transactions; rebuild and re-sign those that need corrected budgets or outputs. Update exhaustive handlers for `TxBodyErrorAutoBalance` to cover `TxBodyErrorMissingInputs`, `TxBodyErrorDuplicateSpendingInputs`, `TxBodyErrorEmptyTopLevelInputs`, `TxBodyErrorEmptySubTransactionInputs`, `TxBodyErrorExecutionUnitsTooBig`, `TxBodyErrorScriptContexts`, `TxBodyErrorScriptFailures` and `TxBodyErrorLegacyTopLevelBalance`. Script failures include `ScriptFailureSource` (`TopLevelTransaction` or `SubTransaction TxId`) and script diagnostics; execution-budget errors include used and maximum units, and legacy-balance errors include the remaining balance. Export `ada` from `Cardano.Api.Value` to convert whole ada amounts to ledger `MaryValue` values.
+  (feature, breaking)
+  [PR 1438](https://github.com/intersectmbo/cardano-api/pull/1438)
+
+- Require cardano-ledger-dijkstra 0.5 or later and cardano-ledger-shelley 1.21 or later.
+  (breaking)
+  [PR 1438](https://github.com/intersectmbo/cardano-api/pull/1438)
+
+- Build against cardano-config 4.0, ouroboros-consensus 5.5, ouroboros-network 3.0.0.0, cardano-diffusion 2.0.0.0, cardano-ledger-api 1.16 and cardano-protocol 0.3.
+  
+  In `IntroducedInDijkstraPParams`, replace `idRefInputsCostPerMultiAssetPolicy` (`StrictMaybe Coin`) with `idRefInputsCostPerMultiAssetByte` (`StrictMaybe CoinPerByte`). The rate now applies per byte of multi-asset binary overhead in reference inputs.
+  
+  Generic code using `SerialiseAsRawBytes` for experimental `SignedTx` or `UnsignedTx` now needs `EncCBOR (MempoolTx e)` and `DecCBOR (Annotator (MempoolTx e))` for the ledger era `e`. `EraCommonConstraints` supplies both.
+  
+  `ConsensusProtocol DijkstraEra` now resolves to `Praos2 StandardCrypto` instead of `Praos StandardCrypto`. For Babbage and Conway, update explicit `ChainDepStateProtocol` types from `PraosState` to `PraosState StandardCrypto`.
+  (breaking)
+  [PR 1438](https://github.com/intersectmbo/cardano-api/pull/1438)
+
+- LocalTxMonitor clients again see whether a Dijkstra transaction in the mempool is phase-2 valid: the `TxInMode` they receive keeps the node's `is_valid` verdict, which CIP-0167 removes from the Dijkstra submission format. Monitoring a Dijkstra mempool needs a node with ouroboros-consensus#2578; against an older node, `next-tx` cannot decode the reply and the connection drops.
+  (bugfix)
+  [PR 1438](https://github.com/intersectmbo/cardano-api/pull/1438)
+
+- Build against cardano-ledger master, which only constructs an `AssetName` through `mkAssetName` (cardano-ledger#6355).
+  `AssetName` now wraps the ledger's `AssetName`, so converting a `Value` to a ledger value cannot fail.
+  The `UnsafeAssetName` constructor is gone: build an `AssetName` with the new `mkAssetName`, which fails for names longer than 32 bytes, and read its bytes with `serialiseToRawBytes`.
+  (breaking)
+  [PR 1438](https://github.com/intersectmbo/cardano-api/pull/1438)
+
+- Avoid repeating the path in FileIOError messages when the underlying exception already contains the same filename, while preserving the operation, failure reason, and any different filename. This changes prettyError/displayError output; downstream message assertions or parsers that expect the duplicated path prefix must be updated.
+  (breaking, bugfix)
+  [PR 1436](https://github.com/intersectmbo/cardano-api/pull/1436)
+
 ## 11.13.0.0 -- 2026-12-01
 
 - `parseWord64` is removed from `Cardano.Api.Parser.Text`. It parsed a non-negative decimal as an `Integer` and failed above `maxBound :: Word64`. Use `toInteger <$> parseIntegral @Word64` instead, which accepts the same values. The new `parseIntegral` parses a decimal with an optional leading `-` into any bounded integral type and fails with an error naming the type's bounds when the value is out of range, for example `parseIntegral @Word` rejects `-1` and `parseIntegral @Int8` accepts `-128`.

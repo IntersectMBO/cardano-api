@@ -1,5 +1,0 @@
-project: cardano-api
-pr: 1442
-kind:
-  - maintenance
-description: Allow ouroboros-consensus 5.5, ouroboros-network 2.1 and cardano-diffusion 1.4.

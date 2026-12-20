@@ -17,9 +17,9 @@ import Cardano.Api.Experimental.Tx qualified as Exp
 import Cardano.Api.Ledger qualified as L
 import Cardano.Api.Tx qualified as Api
 
+import Cardano.Base.Bytes (byteArrayFromByteString)
 import Cardano.Ledger.Alonzo.Core qualified as L
 import Cardano.Ledger.Coin qualified as L
-import Cardano.Ledger.Mary.Value qualified as L
 import Cardano.Ledger.Val ((<->))
 import Cardano.Slotting.EpochInfo qualified as CS
 import Cardano.Slotting.Slot qualified as CS
@@ -36,6 +36,7 @@ import Test.Gen.Cardano.Api.Typed
 
 import Test.Cardano.Api.Orphans ()
 import Test.Cardano.Api.Transaction.Fixtures
+import Test.Cardano.Ledger.Mary.Arbitrary (mkAssetNamePartial)
 
 import Hedgehog (Property, forAll, (===))
 import Hedgehog qualified as H
@@ -66,10 +67,11 @@ prop_make_transaction_body_autobalance_multi_asset_collateral = H.propertyOnce $
       txInputs = map (,BuildTxWith (KeyWitness KeyWitnessForSpending)) . toList . M.keys . unUTxO $ utxos
       txInputsCollateral = TxInsCollateral aeo $ toList . M.keys . unUTxO $ utxos
   let address = mkScriptAddress sbe scriptHash
+  assetName <- mkAssetName "eeee"
   let txMint =
         TxMintValue
           meo
-          [(policyId', ([(UnsafeAssetName "eeee", 1)], BuildTxWith plutusWitness))]
+          [(policyId', ([(assetName, 1)], BuildTxWith plutusWitness))]
 
   let content =
         defaultTxBodyContent sbe
@@ -109,7 +111,7 @@ prop_make_transaction_body_autobalance_multi_asset_collateral = H.propertyOnce $
   TxReturnCollateral _ (TxOut _ txOutValue _ _) <- H.noteShow $ txReturnCollateral balancedContent
   let assets = [a | a@(AssetId _ _, _) <- toList $ txOutValueToValue txOutValue]
   H.note_ "Check that all assets from UTXO, from the collateral txin, are in the return collateral."
-  [(AssetId policyId' $ UnsafeAssetName "eeee", 1)] === assets
+  [(AssetId policyId' assetName, 1)] === assets
 
 -- | Implements collateral validation from Babbage spec, from
 -- https://github.com/IntersectMBO/cardano-ledger/releases, babbage-ledger.pdf, Figure 2.
@@ -398,6 +400,7 @@ prop_make_transaction_body_autobalance_return_collateral_with_tokens_below_min_u
   let pparams = LedgerProtocolParameters ledgerPParams
 
   (sh@(ScriptHash scriptHash), plutusWitness) <- loadPlutusWitness ceo
+  assetName <- mkAssetName "eeee"
   let policyId' = PolicyId sh
       address = mkKeyHashAddress sbe
       fundingTxIn = mkTxIn "01f4b788593d4f70de2a45c2e1e87088bfbdfa29577ae1b62aba60e095e3ab53#0"
@@ -406,7 +409,10 @@ prop_make_transaction_body_autobalance_return_collateral_with_tokens_below_min_u
         TxOutValueShelleyBased sbe $
           L.MaryValue
             coin
-            (L.MultiAsset $ fromList [(L.PolicyID scriptHash, [(L.AssetName "eeee", 1)])])
+            ( L.MultiAsset $
+                fromList
+                  [(L.PolicyID scriptHash, [(mkAssetNamePartial (byteArrayFromByteString "eeee"), 1)])]
+            )
       -- The token-carrying collateral input holds exactly its minimum UTxO
       -- value.
       minUTxOCollateral =
@@ -426,7 +432,7 @@ prop_make_transaction_body_autobalance_return_collateral_with_tokens_below_min_u
       txMint =
         TxMintValue
           meo
-          [(policyId', ([(UnsafeAssetName "eeee", 1)], BuildTxWith plutusWitness))]
+          [(policyId', ([(assetName, 1)], BuildTxWith plutusWitness))]
       content =
         defaultTxBodyContent sbe
           & setTxIns [(fundingTxIn, BuildTxWith (KeyWitness KeyWitnessForSpending))]
@@ -481,6 +487,7 @@ prop_make_transaction_body_autobalance_folds_dust_into_total_collateral = H.prop
   let pparams = LedgerProtocolParameters ledgerPParams
 
   (sh@(ScriptHash _), plutusWitness) <- loadPlutusWitness ceo
+  assetName <- mkAssetName "eeee"
   let policyId' = PolicyId sh
       address = mkKeyHashAddress sbe
       fundingTxIn = mkTxIn "01f4b788593d4f70de2a45c2e1e87088bfbdfa29577ae1b62aba60e095e3ab53#0"
@@ -503,7 +510,7 @@ prop_make_transaction_body_autobalance_folds_dust_into_total_collateral = H.prop
       txMint =
         TxMintValue
           meo
-          [(policyId', ([(UnsafeAssetName "eeee", 1)], BuildTxWith plutusWitness))]
+          [(policyId', ([(assetName, 1)], BuildTxWith plutusWitness))]
       content =
         defaultTxBodyContent sbe
           & setTxIns [(fundingTxIn, BuildTxWith (KeyWitness KeyWitnessForSpending))]
@@ -547,6 +554,7 @@ prop_estimate_balanced_tx_body_folds_dust_into_total_collateral = H.propertyOnce
   let pparams = LedgerProtocolParameters ledgerPParams
 
   (sh@(ScriptHash _), plutusWitness) <- loadPlutusWitness ceo
+  assetName <- mkAssetName "eeee"
   let policyId' = PolicyId sh
       address = mkKeyHashAddress sbe
       fundingTxIn = mkTxIn "01f4b788593d4f70de2a45c2e1e87088bfbdfa29577ae1b62aba60e095e3ab53#0"
@@ -559,7 +567,7 @@ prop_estimate_balanced_tx_body_folds_dust_into_total_collateral = H.propertyOnce
       txMint =
         TxMintValue
           meo
-          [(policyId', ([(UnsafeAssetName "eeee", 1)], BuildTxWith plutusWitness))]
+          [(policyId', ([(assetName, 1)], BuildTxWith plutusWitness))]
       content =
         defaultTxBodyContent sbe
           & setTxIns [(fundingTxIn, BuildTxWith (KeyWitness KeyWitnessForSpending))]

@@ -1,6 +1,6 @@
 cabal-version: 3.8
 name: cardano-rpc
-version: 11.6.0.0
+version: 11.6.0.1
 synopsis: A gRPC server and client for interacting with the Cardano node
 description:
   A Haskell library providing a gRPC-based RPC interface for the Cardano node,
@@ -105,7 +105,8 @@ library
     base,
     base16-bytestring,
     bytestring,
-    cardano-api >=11.13,
+    cardano-api ^>=11.14,
+    cardano-base,
     cardano-binary,
     cardano-crypto,
     cardano-crypto-class,

@@ -48,6 +48,7 @@ import Cardano.Api.Serialise.Cbor
 import Cardano.Api.Serialise.TextEnvelope.Internal
 import Cardano.Api.Tx.Internal.TxIn (TxIn)
 
+import Cardano.Base.Bytes (byteArrayFromShortByteString, byteArrayToByteString)
 import Cardano.Binary qualified as CBOR
 import Cardano.Ledger.Alonzo.Plutus.Context qualified as L
   ( EraPlutusTxInfo
@@ -149,7 +150,7 @@ instance
   -- CBOR-wrapped Flat-encoded UPLC bytes (see 'Cardano.Ledger.Plutus.Language'),
   -- so we extract them directly rather than re-encoding with 'L.serialize''.
   serialiseToCBOR (PlutusScriptInEra s) =
-    SBS.fromShort . L.unPlutusBinary . L.plutusBinary $ L.plutusFromRunnable s
+    byteArrayToByteString . L.unPlutusBinary . L.plutusBinary $ L.plutusFromRunnable s
 
   deserialiseFromCBOR _ = deserialisePlutusScriptInEra
 
@@ -164,7 +165,7 @@ deserialisePlutusScriptInEra bs = do
   let v = L.eraProtVerHigh @era
       scriptShortBs = SBS.toShort $ removePlutusScriptDoubleEncoding $ LBS.fromStrict bs
   let plutusScript :: Plutus.Plutus lang
-      plutusScript = L.Plutus $ L.PlutusBinary scriptShortBs
+      plutusScript = L.Plutus $ L.PlutusBinary (byteArrayFromShortByteString scriptShortBs)
 
   let plutusRunnable = Plutus.decodePlutusRunnable v plutusScript
   case Plutus.plutusRunnableResult plutusRunnable of
