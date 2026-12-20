@@ -143,8 +143,9 @@
             inputMap = {
               "https://chap.intersectmbo.org/" = inputs.CHaP;
             };
-            # Also currently needed to make `nix flake lock --update-input CHaP` work.
-            cabalProjectLocal = ''
+            # Only a full CHaP repository carries its own tarballs; index-only
+            # leaves them to the inputMap and chap.intersectmbo.org.
+            cabalProjectLocal = lib.optionalString (builtins.pathExists "${inputs.CHaP}/package") ''
               repository cardano-haskell-packages-local
                 url: file:${inputs.CHaP}
                 secure: True
