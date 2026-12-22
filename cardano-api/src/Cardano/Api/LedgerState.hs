@@ -248,7 +248,7 @@ import Data.ByteString qualified as BS
 import Data.ByteString.Base16 qualified as Base16
 import Data.ByteString.Lazy qualified as LBS
 import Data.ByteString.Short as BSS
-import Data.Functor.Identity (Identity, runIdentity)
+import Data.Functor.Identity (Identity)
 import Data.IORef
 import Data.List qualified as List
 import Data.Map.Strict (Map)
@@ -1162,8 +1162,6 @@ readNodeConfig (File ncf) = do
 
 -- | The hard fork triggers of a testing configuration: for each era, the epoch
 -- the configuration gives, and otherwise the era's default protocol version.
--- Like the node, it ignores the Dijkstra epoch unless
--- @ExperimentalHardForksEnabled@ is true.
 hardForkTriggers
   :: Cfg.TestingConfiguration Identity
   -> Consensus.CardanoHardForkTriggers
@@ -1175,11 +1173,8 @@ hardForkTriggers testing =
     (atEpoch $ Cfg.testAlonzoHardForkAtEpoch testing)
     (atEpoch $ Cfg.testBabbageHardForkAtEpoch testing)
     (atEpoch $ Cfg.testConwayHardForkAtEpoch testing)
-    (atEpoch dijkstraEpoch)
+    (atEpoch $ Cfg.testDijkstraHardForkAtEpoch testing)
  where
-  dijkstraEpoch
-    | runIdentity (Cfg.experimentalHardForksEnabled testing) = Cfg.testDijkstraHardForkAtEpoch testing
-    | otherwise = Ledger.SNothing
   atEpoch :: Ledger.StrictMaybe Word64 -> Consensus.CardanoHardForkTrigger blk
   atEpoch =
     maybe
