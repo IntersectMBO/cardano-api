@@ -167,12 +167,12 @@ prop_read_dijkstra_hard_fork_at_epoch = H.propertyOnce $ withConfig config expec
   config dir =
     flatConfig (experimentalHardForks True <> ["TestDijkstraHardForkAtEpoch" Aeson..= (5 :: Int)]) dir
 
-prop_ignore_dijkstra_hard_fork_without_experimental_hard_forks :: Property
-prop_ignore_dijkstra_hard_fork_without_experimental_hard_forks =
+prop_read_dijkstra_hard_fork_without_experimental_hard_forks :: Property
+prop_read_dijkstra_hard_fork_without_experimental_hard_forks =
   H.propertyOnce $
     withConfig
       (flatConfig ["TestDijkstraHardForkAtEpoch" Aeson..= (5 :: Int)])
-      expectDijkstraAtDefaultVersion
+      expectDijkstraAtEpoch5
 
 prop_read_dijkstra_hard_fork_default :: Property
 prop_read_dijkstra_hard_fork_default =
@@ -304,8 +304,8 @@ tests =
         "read TestDijkstraHardForkAtEpoch with experimental hard forks"
         prop_read_dijkstra_hard_fork_at_epoch
     , testProperty
-        "ignore TestDijkstraHardForkAtEpoch without experimental hard forks"
-        prop_ignore_dijkstra_hard_fork_without_experimental_hard_forks
+        "read TestDijkstraHardForkAtEpoch without experimental hard forks"
+        prop_read_dijkstra_hard_fork_without_experimental_hard_forks
     , testProperty "read Dijkstra hard fork default" prop_read_dijkstra_hard_fork_default
     , testProperty "read an enveloped configuration" prop_read_enveloped_config
     , testProperty

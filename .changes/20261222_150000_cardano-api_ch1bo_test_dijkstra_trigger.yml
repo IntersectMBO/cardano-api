@@ -1,0 +1,6 @@
+project: cardano-api
+pr: 1452
+kind:
+  - bugfix
+description: |
+  `ncHardForkTriggers`, and so `foldBlocks` and `foldEpochState`, honour `TestDijkstraHardForkAtEpoch` whether or not `ExperimentalHardForksEnabled` is set, as cardano-node does.
