@@ -1,5 +1,19 @@
 # Changelog for cardano-api
 
+## 11.15.0.0 -- 2026-12-23
+
+- `ncHardForkTriggers`, and so `foldBlocks` and `foldEpochState`, honour `TestDijkstraHardForkAtEpoch` whether or not `ExperimentalHardForksEnabled` is set, as cardano-node does.
+  (bugfix)
+  [PR 1452](https://github.com/intersectmbo/cardano-api/pull/1452)
+
+- Build against `cardano-config` 5, which makes the Dijkstra genesis mandatory. A node configuration without `DijkstraGenesisFile` is rejected, and `readCardanoGenesisConfig` uses its Dijkstra genesis whether or not `ExperimentalHardForksEnabled` is set, instead of an example one.
+  (breaking)
+  [PR 1451](https://github.com/intersectmbo/cardano-api/pull/1451)
+
+- Build against `cardano-ledger-api` 1.17 (with `cardano-ledger-core` 1.25) and `ouroboros-consensus` 6.1. `binaryDataToScriptData` and `fromBabbageTxOutDatum` no longer require `Era` of the ledger era.
+  (breaking)
+  [PR 1450](https://github.com/intersectmbo/cardano-api/pull/1450)
+
 ## 11.14.0.0 -- 2026-12-19
 
 - Add `queryStakePoolState` and `queryLeiosCommittee`, backed by the new `QueryStakePoolState` and `QueryLeiosCommittee` constructors of `QueryInShelleyBasedEra`. Use `IncludeDelegators` to select whether `QueryStakePoolState` includes delegators.
