@@ -1,6 +1,0 @@
-project: cardano-api
-pr: 1450
-kind:
-  - breaking
-description: |
-  Build against `cardano-ledger-api` 1.17 (with `cardano-ledger-core` 1.25) and `ouroboros-consensus` 6.1. `binaryDataToScriptData` and `fromBabbageTxOutDatum` no longer require `Era` of the ledger era.
