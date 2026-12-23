@@ -167,28 +167,21 @@ import Cardano.Crypto.ProtocolMagic qualified
 import Cardano.Crypto.VRF qualified as Crypto
 import Cardano.Crypto.VRF.Class qualified as VRF
 import Cardano.Ledger.Alonzo.Genesis (AlonzoGenesis (..))
-import Cardano.Ledger.Api (Language (PlutusV4))
 import Cardano.Ledger.Api.Era qualified as Ledger
 import Cardano.Ledger.Api.Transition qualified as Ledger
 import Cardano.Ledger.BaseTypes
   ( Globals (..)
-  , Milliseconds32 (Milliseconds32)
   , Nonce
   , ProtVer (..)
-  , boundRational
-  , knownNonZeroBounded
   , natVersion
   , (⭒)
   )
 import Cardano.Ledger.BaseTypes qualified as Ledger
 import Cardano.Ledger.Binary (DecoderError)
-import Cardano.Ledger.Coin qualified as Coin
 import Cardano.Ledger.Conway.Genesis (ConwayGenesis (..))
-import Cardano.Ledger.Dijkstra.PParams qualified as Ledger
 import Cardano.Ledger.Dijkstra.Tx qualified as Ledger
 import Cardano.Ledger.Keys qualified as L
 import Cardano.Ledger.Keys qualified as SL
-import Cardano.Ledger.Plutus (OrdExUnits (..))
 import Cardano.Ledger.Shelley.API qualified as ShelleyAPI
 import Cardano.Ledger.Shelley.Core qualified as Core
 import Cardano.Ledger.Shelley.Genesis qualified as Ledger
@@ -255,7 +248,7 @@ import Data.ByteString qualified as BS
 import Data.ByteString.Base16 qualified as Base16
 import Data.ByteString.Lazy qualified as LBS
 import Data.ByteString.Short as BSS
-import Data.Functor.Identity (Identity, runIdentity)
+import Data.Functor.Identity (Identity)
 import Data.IORef
 import Data.List qualified as List
 import Data.Map.Strict (Map)
@@ -285,8 +278,6 @@ import Network.Mux qualified as Mux
 import Network.TypedProtocol.Core (Nat (..))
 import System.FS.API (SomeHasFS (..))
 import System.FilePath
-
-import Test.Cardano.Ledger.Plutus (testingCostModel)
 
 data InitialLedgerStateError
   = -- | Failed to read or parse the network config file.
@@ -1171,8 +1162,6 @@ readNodeConfig (File ncf) = do
 
 -- | The hard fork triggers of a testing configuration: for each era, the epoch
 -- the configuration gives, and otherwise the era's default protocol version.
--- Like the node, it ignores the Dijkstra epoch unless
--- @ExperimentalHardForksEnabled@ is true.
 hardForkTriggers
   :: Cfg.TestingConfiguration Identity
   -> Consensus.CardanoHardForkTriggers
@@ -1184,11 +1173,8 @@ hardForkTriggers testing =
     (atEpoch $ Cfg.testAlonzoHardForkAtEpoch testing)
     (atEpoch $ Cfg.testBabbageHardForkAtEpoch testing)
     (atEpoch $ Cfg.testConwayHardForkAtEpoch testing)
-    (atEpoch dijkstraEpoch)
+    (atEpoch $ Cfg.testDijkstraHardForkAtEpoch testing)
  where
-  dijkstraEpoch
-    | runIdentity (Cfg.experimentalHardForksEnabled testing) = Cfg.testDijkstraHardForkAtEpoch testing
-    | otherwise = Ledger.SNothing
   atEpoch :: Ledger.StrictMaybe Word64 -> Consensus.CardanoHardForkTrigger blk
   atEpoch =
     maybe
@@ -1575,12 +1561,6 @@ shelleyPraosNonce genesisHash =
 
 -- | The genesis configuration of a node configuration, built from the genesis
 -- files that 'readNodeConfig' has read and checked.
---
--- The ledger always needs a Dijkstra genesis, even when Dijkstra is not used,
--- but @cardano-config@ only reads the @DijkstraGenesisFile@ when
--- @ExperimentalHardForksEnabled@ is true. When it is false, this function
--- supplies a placeholder Dijkstra genesis with example values instead, and
--- 'ncHardForkTriggers' ignores @TestDijkstraHardForkAtEpoch@.
 readCardanoGenesisConfig
   :: MonadIOTransError GenesisConfigError t m
   => NodeConfig
@@ -1590,8 +1570,7 @@ readCardanoGenesisConfig enc = do
       ShelleyConfig shelleyGenesis shelleyGenesisHash = readShelleyGenesisConfig enc
       alonzoGenesis = readAlonzoGenesisConfig enc
       conwayGenesis = readConwayGenesisConfig enc
-      dijkstraGenesis =
-        Ledger.fromSMaybe exampleDijkstraGenesis . Cfg.experimentalGenesisConfig $ ncConfiguration enc
+      dijkstraGenesis = Cfg.dijkstraGenesisConfig $ ncConfiguration enc
       transCfg = Ledger.mkLatestTransitionConfig shelleyGenesis alonzoGenesis conwayGenesis dijkstraGenesis
   pure $ GenesisCardano enc byronGenesis shelleyGenesisHash transCfg
 
@@ -1641,38 +1620,6 @@ resolveShelleyInitialFunds (SomeHasFS hasFS) genesis = do
       & Ledger.sgExtraConfigL .~ (clearInitialFundsSource <$> Ledger.sgExtraConfig genesis)
  where
   clearInitialFundsSource extraConfig = extraConfig{Ledger.secInitialFunds = Ledger.NoInjection}
-
-exampleDijkstraGenesis :: Ledger.DijkstraGenesis
-exampleDijkstraGenesis =
-  Ledger.DijkstraGenesis
-    { Ledger.dgUpgradePParams =
-        Ledger.UpgradeDijkstraPParams
-          { Ledger.udppMaxRefScriptSizePerBlock = 1024 * 1024 -- 1MiB
-          , Ledger.udppMaxRefScriptSizePerTx = 200 * 1024 -- 200KiB
-          , Ledger.udppRefScriptCostStride = knownNonZeroBounded @25600 -- 25 KiB
-          , Ledger.udppRefScriptCostMultiplier = fromJust $ boundRational 1.2
-          , Ledger.udppMaxPledgeLeverage = Core.MaxPledgeLeverage ShelleyAPI.SNothing
-          , Ledger.udppMinPoolMargin = fromJust $ boundRational 0.015
-          , Ledger.udppPlutusV4CostModel = testingCostModel PlutusV4
-          , Ledger.udppLeiosAnnouncementPeriodLength = Milliseconds32 1000 -- L_hdr
-          , Ledger.udppLeiosVotePeriodLength = Milliseconds32 4000 -- L_vote
-          , Ledger.udppLeiosDiffusionPeriodLength = Milliseconds32 7000 -- L_diff
-          , Ledger.udppLeiosCommitteeSize = 900 -- N_c
-          , Ledger.udppLeiosQuorumStakeThreshold = fromJust $ boundRational 0.75 -- tau
-          , Ledger.udppMaxEndorserBlockReferencesSize = 512 * 1024 -- 512 KiB
-          , Ledger.udppMaxEndorserBlockTxsSize = 12 * 1024 * 1024 -- 12 MiB
-          , Ledger.udppMaxEndorserBlockExUnits = OrdExUnits $ Ledger.ExUnits 7000000000 2000000000000
-          , Ledger.udppMaxRefScriptSizePerEndorserBlock = 12 * 1024 * 1024 -- 12 MiB
-          , Ledger.udppPerasMinCandidateBlockAge = Slot.SlotInterval 90
-          , Ledger.udppPerasHealingFactor = fromJust $ boundRational 0.5
-          , Ledger.udppPerasCertBoost = 15
-          , Ledger.udppPerasTargetCommitteeSize = 800
-          , Ledger.udppPerasBootstrapRound = ShelleyAPI.SJust 0
-          , Ledger.udppPerasQuorumThresholdSafetyMargin = fromJust $ boundRational 0.05
-          , Ledger.udppRefInputsCostPerMultiAssetByte = Ledger.CoinPerByte (Coin.CompactCoin 0)
-          , Ledger.udppRefInputsCostPerDatumByte = Ledger.CoinPerByte (Coin.CompactCoin 0)
-          }
-    }
 
 newtype GenesisConfigError
   = NECardanoConfig Text

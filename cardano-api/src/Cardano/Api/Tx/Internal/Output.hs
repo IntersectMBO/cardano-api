@@ -1073,8 +1073,7 @@ toBabbageTxOutDatum (TxOutSupplementalDatum _ d) =
    in Plutus.DatumHash dh
 
 fromBabbageTxOutDatum
-  :: L.Era ledgerera
-  => AlonzoEraOnwards era
+  :: AlonzoEraOnwards era
   -> BabbageEraOnwards era
   -> Plutus.Datum ledgerera
   -> TxOutDatum ctx era
@@ -1105,8 +1104,7 @@ scriptDataToInlineDatum d =
   L.Datum . L.dataToBinaryData $ toAlonzoData d
 
 binaryDataToScriptData
-  :: L.Era ledgerera
-  => BabbageEraOnwards era
+  :: BabbageEraOnwards era
   -> L.BinaryData ledgerera
   -> HashableScriptData
 binaryDataToScriptData BabbageEraOnwardsBabbage d =

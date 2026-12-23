@@ -1,4 +1,3 @@
-{-# LANGUAGE LambdaCase #-}
 {-# LANGUAGE OverloadedStrings #-}
 {-# OPTIONS_GHC -Wno-deprecations #-}
 
@@ -79,19 +78,15 @@ genesisKeys dir =
   , "ConwayGenesisFile" Aeson..= (dir </> "conway-genesis.json")
   , "ConwayGenesisHash"
       Aeson..= ("15a199f895e461ec0ffc6dd4e4028af28a492ab4e806d39cb674c88f7643ef62" :: Text)
-  , "RequiresNetworkMagic" Aeson..= ("RequiresNoMagic" :: Text)
-  ]
-
--- | The keys naming the Dijkstra genesis in 'genesisDir', with experimental hard
--- forks enabled or not. That genesis is the example Dijkstra genesis, except for
--- its maximum reference script size per transaction: 307200 instead of 204800.
-dijkstraKeys :: Bool -> FilePath -> [(Aeson.Key, Aeson.Value)]
-dijkstraKeys enabled dir =
-  [ "ExperimentalHardForksEnabled" Aeson..= enabled
   , "DijkstraGenesisFile" Aeson..= (dir </> "dijkstra-genesis.json")
   , "DijkstraGenesisHash"
       Aeson..= ("299c6dfe2aec6485989d5df5b0e11ecc4fba72a2209c5e62b03673308b8cfaa8" :: Text)
+  , "RequiresNetworkMagic" Aeson..= ("RequiresNoMagic" :: Text)
   ]
+
+-- | The key enabling experimental hard forks or not.
+experimentalHardForks :: Bool -> [(Aeson.Key, Aeson.Value)]
+experimentalHardForks enabled = ["ExperimentalHardForksEnabled" Aeson..= enabled]
 
 -- | Write the configuration to a file in a fresh workspace, and use the file.
 withConfigFile
@@ -170,14 +165,14 @@ prop_read_dijkstra_hard_fork_at_epoch :: Property
 prop_read_dijkstra_hard_fork_at_epoch = H.propertyOnce $ withConfig config expectDijkstraAtEpoch5
  where
   config dir =
-    flatConfig (dijkstraKeys True dir <> ["TestDijkstraHardForkAtEpoch" Aeson..= (5 :: Int)]) dir
+    flatConfig (experimentalHardForks True <> ["TestDijkstraHardForkAtEpoch" Aeson..= (5 :: Int)]) dir
 
-prop_ignore_dijkstra_hard_fork_without_experimental_hard_forks :: Property
-prop_ignore_dijkstra_hard_fork_without_experimental_hard_forks =
+prop_read_dijkstra_hard_fork_without_experimental_hard_forks :: Property
+prop_read_dijkstra_hard_fork_without_experimental_hard_forks =
   H.propertyOnce $
     withConfig
       (flatConfig ["TestDijkstraHardForkAtEpoch" Aeson..= (5 :: Int)])
-      expectDijkstraAtDefaultVersion
+      expectDijkstraAtEpoch5
 
 prop_read_dijkstra_hard_fork_default :: Property
 prop_read_dijkstra_hard_fork_default =
@@ -194,7 +189,7 @@ prop_read_enveloped_config = H.propertyOnce $ withConfig envelopedConfig expectD
             [ "Protocol" Aeson..= Aeson.object (genesisKeys dir)
             , "Testing"
                 Aeson..= Aeson.object
-                  (dijkstraKeys True dir <> ["TestDijkstraHardForkAtEpoch" Aeson..= (5 :: Int)])
+                  (experimentalHardForks True <> ["TestDijkstraHardForkAtEpoch" Aeson..= (5 :: Int)])
             ]
       ]
 
@@ -209,7 +204,13 @@ prop_reject_config_without_genesis_hashes =
     Aeson.object
       [ (k, v)
       | (k, v) <- genesisKeys dir
-      , k `notElem` ["ByronGenesisHash", "ShelleyGenesisHash", "AlonzoGenesisHash", "ConwayGenesisHash"]
+      , k
+          `notElem` [ "ByronGenesisHash"
+                    , "ShelleyGenesisHash"
+                    , "AlonzoGenesisHash"
+                    , "ConwayGenesisHash"
+                    , "DijkstraGenesisHash"
+                    ]
       ]
 
 -- | A configuration whose hash for one genesis file is wrong is rejected, and the
@@ -271,26 +272,29 @@ prop_initial_ledger_state = H.propertyOnce . withConfigFile (flatConfig []) $ \f
 
 prop_read_dijkstra_genesis_with_experimental_hard_forks :: Property
 prop_read_dijkstra_genesis_with_experimental_hard_forks =
-  H.propertyOnce . withConfig (\dir -> flatConfig (dijkstraKeys True dir) dir) $ \result -> do
+  H.propertyOnce . withConfig (flatConfig (experimentalHardForks True)) $ \result -> do
     nc <- H.evalEither result
     size <- readMaxRefScriptSizePerTx nc
     size H.=== 307200
 
-prop_use_example_dijkstra_genesis_without_experimental_hard_forks :: Property
-prop_use_example_dijkstra_genesis_without_experimental_hard_forks =
-  H.propertyOnce . withConfig (\dir -> flatConfig (dijkstraKeys False dir) dir) $ \result -> do
+prop_read_dijkstra_genesis_without_experimental_hard_forks :: Property
+prop_read_dijkstra_genesis_without_experimental_hard_forks =
+  H.propertyOnce . withConfig (flatConfig (experimentalHardForks False)) $ \result -> do
     nc <- H.evalEither result
     size <- readMaxRefScriptSizePerTx nc
-    -- The example Dijkstra genesis's, not the one in the file the configuration
-    -- names.
-    size H.=== 204800
+    size H.=== 307200
 
-prop_reject_experimental_hard_forks_without_dijkstra_genesis :: Property
-prop_reject_experimental_hard_forks_without_dijkstra_genesis =
-  H.propertyOnce . withConfig (flatConfig ["ExperimentalHardForksEnabled" Aeson..= True]) $ \case
-    Left (NodeConfigResolutionError (Cfg.ViolatedChecks _)) -> H.success
-    Left err -> H.annotateShow err >> H.failure
-    Right _ -> H.annotate "the configuration was read" >> H.failure
+prop_reject_config_without_dijkstra_genesis :: Property
+prop_reject_config_without_dijkstra_genesis =
+  H.propertyOnce . withConfig withoutDijkstraGenesis . expectRejectedWith $ \err ->
+    Cfg.errSection err H.=== SJust "Protocol"
+ where
+  withoutDijkstraGenesis dir =
+    Aeson.object
+      [ (k, v)
+      | (k, v) <- genesisKeys dir
+      , k `notElem` ["DijkstraGenesisFile", "DijkstraGenesisHash"]
+      ]
 
 tests :: TestTree
 tests =
@@ -300,8 +304,8 @@ tests =
         "read TestDijkstraHardForkAtEpoch with experimental hard forks"
         prop_read_dijkstra_hard_fork_at_epoch
     , testProperty
-        "ignore TestDijkstraHardForkAtEpoch without experimental hard forks"
-        prop_ignore_dijkstra_hard_fork_without_experimental_hard_forks
+        "read TestDijkstraHardForkAtEpoch without experimental hard forks"
+        prop_read_dijkstra_hard_fork_without_experimental_hard_forks
     , testProperty "read Dijkstra hard fork default" prop_read_dijkstra_hard_fork_default
     , testProperty "read an enveloped configuration" prop_read_enveloped_config
     , testProperty
@@ -323,9 +327,9 @@ tests =
         "read the Dijkstra genesis with experimental hard forks"
         prop_read_dijkstra_genesis_with_experimental_hard_forks
     , testProperty
-        "use the example Dijkstra genesis without experimental hard forks"
-        prop_use_example_dijkstra_genesis_without_experimental_hard_forks
+        "read the Dijkstra genesis without experimental hard forks"
+        prop_read_dijkstra_genesis_without_experimental_hard_forks
     , testProperty
-        "reject experimental hard forks without a Dijkstra genesis"
-        prop_reject_experimental_hard_forks_without_dijkstra_genesis
+        "reject a configuration without a Dijkstra genesis"
+        prop_reject_config_without_dijkstra_genesis
     ]

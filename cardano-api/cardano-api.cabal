@@ -1,6 +1,6 @@
 cabal-version: 3.8
 name: cardano-api
-version: 11.14.0.0
+version: 11.15.0.0
 synopsis: The cardano API
 description: The cardano API.
 category:
@@ -134,7 +134,7 @@ library
     cardano-addresses ^>=4.0.0,
     cardano-base ^>=0.1,
     cardano-binary,
-    cardano-config ^>=4.0,
+    cardano-config ^>=5.0,
     cardano-crypto,
     cardano-crypto-class ^>=2.7,
     cardano-crypto-leios,
@@ -144,7 +144,7 @@ library
     cardano-keys ^>=11.1,
     cardano-ledger-allegra >=1.7,
     cardano-ledger-alonzo >=1.18,
-    cardano-ledger-api ^>=1.16,
+    cardano-ledger-api ^>=1.17,
     cardano-ledger-babbage >=1.11,
     cardano-ledger-binary >=1.9.1,
     cardano-ledger-byron >=1.2,
@@ -181,7 +181,7 @@ library
     network-mux,
     nothunks,
     ordered-containers,
-    ouroboros-consensus:{cardano, diffusion, ouroboros-consensus, protocol} ^>=6.0,
+    ouroboros-consensus:{cardano, diffusion, ouroboros-consensus, protocol} ^>=6.1,
     ouroboros-network:{api, framework, ouroboros-network, protocols} ^>=3.0,
     parsec,
     plutus-core ^>=1.73,
@@ -381,7 +381,7 @@ test-suite cardano-api-test
     cardano-crypto-wrapper:testlib,
     cardano-data >=1.0,
     cardano-ledger-alonzo,
-    cardano-ledger-api ^>=1.16,
+    cardano-ledger-api ^>=1.17,
     cardano-ledger-babbage,
     cardano-ledger-binary,
     cardano-ledger-byron,
@@ -485,7 +485,7 @@ test-suite cardano-api-golden
     cardano-crypto-class,
     cardano-data >=1.0,
     cardano-ledger-alonzo,
-    cardano-ledger-api ^>=1.16,
+    cardano-ledger-api ^>=1.17,
     cardano-ledger-binary,
     cardano-ledger-core,
     cardano-ledger-shelley,
