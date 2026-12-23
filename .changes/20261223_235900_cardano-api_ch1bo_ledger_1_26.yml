@@ -1,6 +1,0 @@
-project: cardano-api
-pr: 1454
-kind:
-  - breaking
-description: |
-  Build against `cardano-ledger-core` 1.26, `cardano-ledger-shelley` 1.22, `cardano-ledger-babbage` 1.17 and `cardano-ledger-dijkstra` 0.7, which no longer keep decoded inline datums in the UTxO. `EraUTxO` gains `resetUTxOCache`.
