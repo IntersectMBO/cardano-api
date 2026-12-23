@@ -1,6 +1,0 @@
-project: cardano-rpc
-pr: 1450
-kind:
-  - breaking
-description: |
-  Build against `cardano-api` 11.15.

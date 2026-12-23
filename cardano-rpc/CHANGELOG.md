@@ -1,5 +1,11 @@
 # Changelog for cardano-rpc
 
+## 11.7.0.0 -- 2026-12-23
+
+- Build against `cardano-api` 11.15.
+  (breaking)
+  [PR 1450](https://github.com/intersectmbo/cardano-api/pull/1450)
+
 ## 11.6.0.1 -- 2026-12-19
 
 Support and require compilation against cardano-api 11.14.
