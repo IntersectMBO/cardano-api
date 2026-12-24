@@ -1,5 +1,11 @@
 # Changelog for cardano-api
 
+## 12.0.0.0 -- 2026-12-24
+
+- Build against `cardano-ledger-core` 1.26, `cardano-ledger-shelley` 1.22, `cardano-ledger-babbage` 1.17 and `cardano-ledger-dijkstra` 0.7, which no longer keep decoded inline datums in the UTxO. `EraUTxO` gains `resetUTxOCache`.
+  (breaking)
+  [PR 1454](https://github.com/intersectmbo/cardano-api/pull/1454)
+
 ## 11.15.0.0 -- 2026-12-23
 
 - `ncHardForkTriggers`, and so `foldBlocks` and `foldEpochState`, honour `TestDijkstraHardForkAtEpoch` whether or not `ExperimentalHardForksEnabled` is set, as cardano-node does.

@@ -1,0 +1,5 @@
+description: Another release
+kind:
+- release
+pr: 1454
+project: cardano-rpc
