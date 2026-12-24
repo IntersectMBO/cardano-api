@@ -137,7 +137,8 @@ buildAndSignTx era senderWitness ledgerUtxo utxoTxIns recipientTxOut senderAddre
         offlineSystemStart
         offlineEpochInfo
         pparams
-        mempty
+        -- No pool registrations in this transaction, so the pool state is empty.
+        def
         mempty
         ledgerUtxo
         content
