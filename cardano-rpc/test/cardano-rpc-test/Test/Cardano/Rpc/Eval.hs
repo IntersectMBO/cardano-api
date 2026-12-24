@@ -45,7 +45,7 @@ hprop_scriptWitnessIndex_to_redeemerPurpose = H.propertyOnce $ do
 -- | 'mkProtoRedeemer' assembles a proto Redeemer with correct fields.
 hprop_mkProtoRedeemer :: Property
 hprop_mkProtoRedeemer = H.propertyOnce $ do
-  let exUnits = ExecutionUnits{executionSteps = 100, executionMemory = 200}
+  let exUnits = L.ExUnits{L.exUnitsSteps = 100, L.exUnitsMem = 200}
       payload = ScriptDataNumber 42
       redeemer = getProto $ mkProtoRedeemer (MintingScript, 2) exUnits (Just (payload, mempty))
 

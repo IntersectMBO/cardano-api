@@ -1,16 +1,18 @@
+{-# LANGUAGE TypeApplications #-}
+
 module Test.Cardano.Rpc.Script where
 
 import Cardano.Api.Era
 import Cardano.Api.Ledger qualified as L
-import Cardano.Api.Plutus
 import Cardano.Rpc.Proto.Api.UtxoRpc.Query qualified as U5c
 import Cardano.Rpc.Server.Internal.UtxoRpc.Type.Script
   ( ledgerNativeScriptToUtxoRpcNativeScript
-  , ledgerScriptToUtxoRpcScript
-  , scriptToUtxoRpcScript
-  , simpleScriptToUtxoRpcNativeScript
+  , utxoRpcScriptToLedgerScript
   )
 
+import Cardano.Ledger.Allegra.Scripts qualified as L
+import Cardano.Ledger.Api qualified as L (DijkstraEra)
+import Cardano.Ledger.Core qualified as L (EraScript (NativeScript))
 import Cardano.Ledger.Dijkstra.Scripts qualified as L
 import Cardano.Ledger.Hashes qualified as L (ScriptHash (..))
 import Cardano.Ledger.Shelley.Scripts qualified as L
@@ -19,38 +21,11 @@ import RIO
 
 import Data.ByteString qualified as BS
 import Data.ProtoLens (defMessage)
-
-import Test.Gen.Cardano.Api.Typed (genScriptInEra)
+import GHC.IsList (fromList)
+import Network.GRPC.Spec (Proto)
 
 import Hedgehog
-import Hedgehog qualified as H
 import Hedgehog.Extras qualified as H
-import Hedgehog.Gen qualified as Gen
-
--- | The ledger-direct script encoder must agree with the existing conversion that
--- goes through the old API's 'ScriptInEra' and 'toShelleyScript'.
---
--- Shelley is excluded: its ledger 'MultiSig' representation has no time-lock
--- constructors, so 'toShelleyScript' crashes (via 'toShelleyMultiSig') on the
--- 'RequireTimeBefore'\/'RequireTimeAfter' nodes the generator can produce. Allegra
--- onwards is enough to pin the time-pattern orientation (@Expire@ ->
--- @invalidHereafter@, @Start@ -> @invalidBefore@), which is the one real inversion
--- risk in this conversion.
-hprop_ledger_script_to_utxo_rpc_script_matches_old_api :: Property
-hprop_ledger_script_to_utxo_rpc_script_matches_old_api = H.property $ do
-  AnyShelleyBasedEra sbe <-
-    forAll $
-      Gen.element
-        [ AnyShelleyBasedEra ShelleyBasedEraAllegra
-        , AnyShelleyBasedEra ShelleyBasedEraMary
-        , AnyShelleyBasedEra ShelleyBasedEraAlonzo
-        , AnyShelleyBasedEra ShelleyBasedEraBabbage
-        , AnyShelleyBasedEra ShelleyBasedEraConway
-        ]
-  scriptInEra@(ScriptInEra _ oldScript) <- forAll $ genScriptInEra sbe
-  let ledgerScript = toShelleyScript scriptInEra
-
-  ledgerScriptToUtxoRpcScript sbe ledgerScript === scriptToUtxoRpcScript oldScript
 
 -- | A Dijkstra guard script has no utxorpc counterpart yet, so it must convert to
 -- the empty 'NativeScript' message rather than crashing.
@@ -61,21 +36,24 @@ hprop_dijkstra_guard_script_converts_to_empty_native_script = H.propertyOnce $ d
 
   ledgerNativeScriptToUtxoRpcNativeScript ShelleyBasedEraDijkstra guardScript === defMessage
 
-hprop_simple_script_guards_preserve_rpc_list_positions :: Property
-hprop_simple_script_guards_preserve_rpc_list_positions = H.propertyOnce $ do
+-- | Dijkstra guard scripts nested in a script list convert to empty
+-- 'NativeScript' messages, so the other scripts keep their list positions.
+hprop_dijkstra_guard_scripts_preserve_rpc_list_positions :: Property
+hprop_dijkstra_guard_scripts_preserve_rpc_list_positions = H.propertyOnce $ do
   rawKeyHash <- H.nothingFail $ L.hashFromBytes (BS.replicate 28 0)
   rawScriptHash <- H.nothingFail $ L.hashFromBytes (BS.replicate 28 1)
-  let keyGuard = RequireGuard (L.KeyHashObj (L.KeyHash rawKeyHash))
-      scriptGuard = RequireGuard (L.ScriptHashObj (L.ScriptHash rawScriptHash))
-      scripts = [keyGuard, RequireTimeAfter (L.SlotNo 42), scriptGuard]
+  let keyGuard = L.RequireGuard (L.KeyHashObj (L.KeyHash rawKeyHash))
+      scriptGuard = L.RequireGuard (L.ScriptHashObj (L.ScriptHash rawScriptHash))
+      scripts :: [L.NativeScript L.DijkstraEra]
+      scripts = [keyGuard, L.RequireTimeStart (L.SlotNo 42), scriptGuard]
       expected = [defMessage, defMessage & U5c.invalidBefore .~ 42, defMessage]
-      encodeScript = simpleScriptToUtxoRpcNativeScript
+      encodeScript = ledgerNativeScriptToUtxoRpcNativeScript ShelleyBasedEraDijkstra
   encodeScript keyGuard === defMessage
   encodeScript scriptGuard === defMessage
-  encodeScript (RequireAllOf scripts) ^. U5c.scriptAll . U5c.items === expected
-  encodeScript (RequireAnyOf scripts) ^. U5c.scriptAny . U5c.items === expected
-  encodeScript (RequireMOf 2 scripts) ^. U5c.scriptNOfK . U5c.scripts === expected
-  encodeScript (RequireMOf 2 scripts) ^. U5c.scriptNOfK . U5c.k === 2
+  encodeScript (L.RequireAllOf $ fromList scripts) ^. U5c.scriptAll . U5c.items === expected
+  encodeScript (L.RequireAnyOf $ fromList scripts) ^. U5c.scriptAny . U5c.items === expected
+  encodeScript (L.RequireMOf 2 $ fromList scripts) ^. U5c.scriptNOfK . U5c.scripts === expected
+  encodeScript (L.RequireMOf 2 $ fromList scripts) ^. U5c.scriptNOfK . U5c.k === 2
 
 -- | A Dijkstra native script that isn't a guard script still converts via the
 -- classic view patterns shared with earlier eras.
@@ -86,3 +64,26 @@ hprop_dijkstra_signature_script_sets_pubkey_hash = H.propertyOnce $ do
       result = ledgerNativeScriptToUtxoRpcNativeScript ShelleyBasedEraDijkstra signatureScript
 
   result ^. U5c.scriptPubkeyHash === L.hashToBytes rawHash
+
+-- | Shelley native scripts have no time locks, so one fails to decode there and
+-- decodes from Allegra on.
+hprop_shelley_native_script_time_lock_is_rejected :: Property
+hprop_shelley_native_script_time_lock_is_rejected = H.propertyOnce $ do
+  let nativeScript = defMessage & U5c.scriptAll . U5c.items .~ [defMessage & U5c.invalidBefore .~ 42]
+      script = defMessage & U5c.native .~ nativeScript
+  H.assertWith script $ not . isDecodedIn ShelleyBasedEraShelley
+  H.assertWith script $ isDecodedIn ShelleyBasedEraAllegra
+
+-- | A Plutus script of a language the era does not support fails to decode
+-- rather than being dropped.
+hprop_plutus_script_language_the_era_lacks_is_rejected :: Property
+hprop_plutus_script_language_the_era_lacks_is_rejected = H.propertyOnce $ do
+  let plutusV1 = defMessage & U5c.plutusV1 .~ "\x41\x01"
+      plutusV4 = defMessage & U5c.plutusV4 .~ "\x41\x01"
+  H.assertWith plutusV1 $ not . isDecodedIn ShelleyBasedEraMary
+  H.assertWith plutusV1 $ isDecodedIn ShelleyBasedEraAlonzo
+  H.assertWith plutusV4 $ not . isDecodedIn ShelleyBasedEraConway
+  H.assertWith plutusV4 $ isDecodedIn ShelleyBasedEraDijkstra
+
+isDecodedIn :: ShelleyBasedEra era -> Proto U5c.Script -> Bool
+isDecodedIn sbe = isRight . utxoRpcScriptToLedgerScript @_ @(Either SomeException) sbe

@@ -122,8 +122,9 @@ readUtxosMethod req
       nodeConnInfo <- grab
       let doQueryUtxoFields :: LocalQuery [UtxoFields]
           doQueryUtxoFields = queryInCurrentEra $ \eon -> do
-            utxo <- throwEither =<< throwEither =<< queryUtxo (convert eon) utxoFilter
-            pure $ obtainCommonConstraints eon (utxoToUtxoFields utxo)
+            let sbe = convert eon
+            utxo <- throwEither =<< throwEither =<< queryUtxo sbe utxoFilter
+            pure . utxoToUtxoFields sbe $ toLedgerUTxO sbe utxo
       let fieldMask = resolve $ getProto req ^. U5c.fieldMask . FieldMask.paths
       fmap Proto . runFill (runLocalQuery nodeConnInfo) fieldMask $
         readUtxosFill doQueryUtxoFields queryLedgerTip
@@ -179,10 +180,13 @@ searchUtxosMethod req = do
   nodeConnInfo <- grab
   let doQueryPage :: LocalQuery ([UtxoFields], Maybe Text)
       doQueryPage = queryInCurrentEra $ \eon -> obtainCommonConstraints eon $ do
-        utxo <- throwEither =<< throwEither =<< queryUtxo (convert eon) utxoFilter
+        let sbe = convert eon
+        utxo <- throwEither =<< throwEither =<< queryUtxo sbe utxoFilter
         let (page, nextTok) =
               paginateByTxIn (matchesCompiledPredicate compiledPredicate) (unUTxO utxo) startCursor maxItems
-        pure (map (uncurry txInTxOutToUtxoFields) page, nextTok)
+            toUtxoFields (txIn, txOut) =
+              txInTxOutToUtxoFields sbe (toShelleyTxIn txIn) (toShelleyTxOut sbe txOut)
+        pure (map toUtxoFields page, nextTok)
   let fieldMask = resolve $ getProto req ^. U5c.fieldMask . FieldMask.paths
   fmap Proto . runFill (runLocalQuery nodeConnInfo) fieldMask $
     searchUtxosFill doQueryPage queryLedgerTip
