@@ -1,0 +1,5 @@
+description: Report the negotiated node-to-client version and the versions supported by the query in the correct order in `UnsupportedNtcVersionError`.
+kind:
+- bugfix
+pr: 1455
+project: cardano-api
