@@ -80,7 +80,7 @@ import Cardano.Api.Value.Internal
 
 import Cardano.Ledger.Alonzo.Core qualified as Ledger
 import Cardano.Ledger.Alonzo.Plutus.Context qualified as L
-  ( CollectError
+  ( CollectError (NoWitness)
   , LedgerLevelTxInfo (..)
   , LedgerTxInfo (..)
   , mkSupportedPlutusRunnable
@@ -2144,6 +2144,7 @@ validateDijkstraSubTransactions
 validateDijkstraSubTransactions systemstart (LedgerEpochInfo epochInfo) pp poolids stakeDelegDeposits utxo (UnsignedTx finalTx) =
   unless (null $ finalTx ^. L.bodyTxL . Dijkstra.subTransactionsTxBodyL) $ do
     let txWithScriptContexts = L.mkStAnnTx @L.DijkstraEra epochInfo systemstart pp utxo mempty finalTx
+        subTransactions = L.subTransactionsStAnnTx @L.DijkstraEra txWithScriptContexts
         totalUnits = L.getTotalExUnits finalTx
         maximumUnits = pp ^. L.ppMaxTxExUnitsL
         phase2Validity = finalTx ^. L.isPhase2ValidTxL
@@ -2172,17 +2173,32 @@ validateDijkstraSubTransactions systemstart (LedgerEpochInfo epochInfo) pp pooli
         unless (topLevelBalance == mempty)
           $ Left
           $ TxBodyErrorLegacyTopLevelBalance topLevelBalance
-    forM_ (L.subTransactionsStAnnTx @L.DijkstraEra txWithScriptContexts) $ \subTx ->
+    forM_ subTransactions $ \subTx ->
       first (uncurry TxBodyErrorMinUTxONotMet)
         $ mapM_ (checkMinUTxOValue pp . TxOut)
         $ toList (subTx ^. L.txStAnnTxG @L.DijkstraEra . L.bodyTxL . L.outputsTxBodyL)
+    -- 'resolveNeededPlutusScriptsWithPurpose' skips a required script if its
+    -- hash is absent from 'ScriptsProvided'. For each redeemer in a signed
+    -- sub-transaction, check that the batch supplies the required Plutus script.
+    let L.ScriptsProvided scriptsProvided = L.scriptsProvidedStAnnTx @L.DijkstraEra txWithScriptContexts
+        missingWitnesses =
+          [ L.NoWitness scriptHash
+          | subTx <- subTransactions
+          , let tx = subTx ^. L.txStAnnTxG @L.DijkstraEra
+                redeemers = L.unRedeemers $ tx ^. L.witsTxL . L.rdmrsTxWitsL
+                L.AlonzoScriptsNeeded scriptsNeeded = L.scriptsNeededStAnnTx @L.DijkstraEra subTx
+          , (purpose, scriptHash) <- scriptsNeeded
+          , Map.member (L.hoistPlutusPurpose toAsIx purpose) redeemers
+          , isNothing (lookupPlutusScript scriptHash scriptsProvided)
+          ]
+    forM_ (NonEmpty.nonEmpty missingWitnesses) $ Left . TxBodyErrorScriptContexts
     -- Collect all contexts before evaluating scripts, regardless of the validity flag.
     let contextResults =
           (TopLevelTransaction, Dijkstra.dsattPlutusScriptsWithContext txWithScriptContexts)
             : [ ( SubTransaction $ fromShelleyTxId $ L.txIdTx (subTx ^. L.txStAnnTxG @L.DijkstraEra)
                 , L.plutusScriptsWithContextStAnnTx @L.DijkstraEra subTx
                 )
-              | subTx <- L.subTransactionsStAnnTx @L.DijkstraEra txWithScriptContexts
+              | subTx <- subTransactions
               ]
     contexts <-
       first TxBodyErrorScriptContexts

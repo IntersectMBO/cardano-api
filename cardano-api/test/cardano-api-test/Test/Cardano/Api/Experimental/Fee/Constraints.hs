@@ -43,6 +43,7 @@ where
 
 import Cardano.Api qualified as Api
 import Cardano.Api.Experimental qualified as Exp
+import Cardano.Api.Experimental.Plutus qualified as P
 import Cardano.Api.Experimental.Tx qualified as Exp
 import Cardano.Api.Ledger qualified as L
 
@@ -89,6 +90,7 @@ import Test.Cardano.Api.Experimental.Fee.Gen.Guard
   , genLegacyPoolRegistrationBalanceTestData
   , genLegacyTopLevelBalanceTestData
   , genLegacyWithdrawal
+  , genPlutusGuardsWithScriptWitnesses
   , genPlutusV4ReferenceScriptGuardTestInputs
   , genScriptBalanceCase
   , genTopLevelGuardCase
@@ -205,6 +207,9 @@ tests =
             "top-level guard evaluates with sub-transactions"
             prop_top_level_guard_evaluates_with_sub_transactions
         , testProperty "unmatched guard redeemer is reported" prop_unmatched_guard_redeemer_reported
+        , testProperty
+            "a signed sub-transaction requires its guard script somewhere in the batch"
+            prop_sub_transaction_guard_requires_script_in_batch
         , testProperty
             "missing sub-transaction input fails guard evaluation"
             prop_missing_sub_transaction_input_prevents_guard_context
@@ -878,6 +883,32 @@ prop_unmatched_guard_redeemer_reported = H.withTests 10 $ H.property $ do
     case Map.lookup orphanIndex report of
       Just (Left (Api.ScriptErrorRedeemerPointsToUnknownScriptHash index)) -> index === orphanIndex
       other -> H.annotateShow other >> H.failure
+
+-- | Keep the reference input but remove its script. The same signed sub-transaction
+-- can still balance when the top-level guard supplies the script directly.
+prop_sub_transaction_guard_requires_script_in_batch :: Property
+prop_sub_transaction_guard_requires_script_in_batch = H.withTests 10 $ H.property $ do
+  example <-
+    H.forAllWith (show . scriptInputs) $
+      genScriptBalanceCase dijkstraTestParams ReferenceScript sufficientGuardBudget
+  script <- H.evalEither alwaysSucceedsGuardScript
+  let inputs = scriptInputs example
+      utxo =
+        L.UTxO $
+          Map.adjust
+            (L.referenceScriptTxOutL .~ L.SNothing)
+            (Api.toShelleyTxIn $ guardReferenceInput inputs)
+            (L.unUTxO $ guardUTxO inputs)
+      balance = autoBalanceTestTransaction (guardTestOutputAddress inputs) utxo
+  forM_ [Api.ScriptValid, Api.ScriptInvalid] $ \validity -> do
+    H.annotateShow validity
+    case balance (scriptTxContent example & Exp.setTxScriptValidity validity) of
+      Left (Exp.TxBodyErrorScriptContexts errors) ->
+        errors === (L.NoWitness (P.hashPlutusScriptInEra script) :| [])
+      other -> H.annotateShow (fmap fst other) >> H.failure
+  (_, guards) <- H.forAll $ genPlutusGuardsWithScriptWitnesses script (Api.ExecutionUnits 0 0)
+  (Exp.UnsignedTx tx, _) <- H.evalEither $ balance (scriptTxContent example & Exp.setTxGuards guards)
+  assertSignedSubTransactionBytesUnchanged example tx
 
 -- | Removing a sub-transaction input prevents construction of the top-level V4 script context.
 prop_missing_sub_transaction_input_prevents_guard_context :: Property
