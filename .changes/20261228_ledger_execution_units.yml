@@ -1,0 +1,6 @@
+project: cardano-api
+pr: 1457
+kind:
+  - bugfix
+  - refactoring
+description: When a top-level script fails in a Dijkstra transaction with sub-transactions, the experimental `evaluateTransactionExecutionUnits` now reports the redeemer's declared budget in `dpfExecutionUnits` instead of the protocol limit, as it already did for other transactions.

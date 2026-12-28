@@ -52,11 +52,9 @@ import Cardano.Api.Experimental.Tx.Internal.TxScriptWitnessRequirements
 import Cardano.Api.Experimental.Tx.Internal.Type (UnsignedTx (..), getAllTxInputs)
 import Cardano.Api.Key.Internal qualified as Api
 import Cardano.Api.Ledger.Internal.Reexport qualified as L
-import Cardano.Api.Monad.Error ((?!))
 import Cardano.Api.Plutus.Internal
 import Cardano.Api.Plutus.Internal.Script (fromAlonzoExUnits, toAlonzoExUnits)
 import Cardano.Api.Plutus.Internal.Script qualified as Old
-import Cardano.Api.Plutus.Internal.ScriptData
 import Cardano.Api.Pretty
 import Cardano.Api.ProtocolParameters
 import Cardano.Api.Query.Internal.Type.QueryInMode
@@ -70,32 +68,17 @@ import Cardano.Api.Tx.Internal.Body
 import Cardano.Api.Tx.Internal.Fee
   ( CollateralError (..)
   , EvalTxExecutionUnitsLog
-  , ResolvablePointers (..)
   , ScriptExecutionError (..)
-  , extractScriptBytesAndLanguage
+  , evaluateLedgerTransactionExecutionUnits
   )
 import Cardano.Api.Tx.Internal.Sign
 import Cardano.Api.Tx.Internal.TxIn
 import Cardano.Api.Value.Internal
 
 import Cardano.Ledger.Alonzo.Core qualified as Ledger
-import Cardano.Ledger.Alonzo.Plutus.Context qualified as L
-  ( CollectError (NoWitness)
-  , LedgerLevelTxInfo (..)
-  , LedgerTxInfo (..)
-  , mkSupportedPlutusRunnable
-  , mkTxInfoResult
-  , toScriptHashByPurpose
-  )
-import Cardano.Ledger.Alonzo.Plutus.TxInfo (mkPlutusWithContext)
-import Cardano.Ledger.Alonzo.Scripts (lookupPlutusScript, plutusScriptLanguage, toAsItem, toAsIx)
+import Cardano.Ledger.Alonzo.Plutus.Context qualified as L (CollectError (NoWitness))
 import Cardano.Ledger.Alonzo.Tx qualified as L (getTotalExUnits)
-import Cardano.Ledger.Alonzo.UTxO (resolveNeededPlutusScriptsWithPurpose)
-import Cardano.Ledger.Alonzo.UTxO qualified as L
-  ( plutusScriptsWithContextStAnnTx
-  , scriptsNeededStAnnTx
-  , scriptsProvidedStAnnTx
-  )
+import Cardano.Ledger.Alonzo.UTxO qualified as L (plutusScriptsWithContextStAnnTx)
 import Cardano.Ledger.Api qualified as L
 import Cardano.Ledger.Coin qualified as L
 import Cardano.Ledger.Conway.Governance qualified as L
@@ -111,9 +94,7 @@ import Cardano.Ledger.Dijkstra.UTxO qualified as L
   , subTransactionsStAnnTx
   )
 import Cardano.Ledger.Keys (asWitness)
-import Cardano.Ledger.Plutus.CostModels (costModelsValid)
 import Cardano.Ledger.Plutus.Evaluate qualified as Plutus
-import Cardano.Ledger.Plutus.TxInfo (exBudgetToExUnits)
 import Cardano.Ledger.Shelley.API.Mempool qualified as L (mkStAnnTx)
 import Cardano.Ledger.State qualified as L (ScriptsProvided (..))
 import Cardano.Ledger.Val qualified as L
@@ -1656,223 +1637,7 @@ evaluateTransactionExecutionUnits
   -> Map ScriptWitnessIndex (Either ScriptExecutionError (EvalTxExecutionUnitsLog, ExecutionUnits))
 evaluateTransactionExecutionUnits systemstart epochInfo pp utxo tx =
   obtainCommonConstraints (useEra @era) $
-    case useEra @era of
-      ConwayEra ->
-        fromLedgerScriptExUnitsMap $
-          L.evalTxExUnitsWithLogs pp tx utxo ledgerEpochInfo systemstart
-      DijkstraEra
-        | not (null $ tx ^. L.bodyTxL . Dijkstra.subTransactionsTxBodyL) ->
-            evaluateDijkstraTransactionExecutionUnits systemstart epochInfo pp utxo tx
-        | otherwise ->
-            fromLedgerScriptExUnitsMap $
-              L.evalTxExUnitsWithLogs pp tx utxo ledgerEpochInfo systemstart
- where
-  LedgerEpochInfo ledgerEpochInfo = epochInfo
-
-  fromLedgerScriptExUnitsMap
-    :: L.AlonzoEraScript (LedgerEra era)
-    => Map
-         (L.PlutusPurpose L.AsIx (LedgerEra era))
-         (Either (L.TransactionScriptFailure (LedgerEra era)) (EvalTxExecutionUnitsLog, L.ExUnits))
-    -> Map ScriptWitnessIndex (Either ScriptExecutionError (EvalTxExecutionUnitsLog, ExecutionUnits))
-  fromLedgerScriptExUnitsMap exmap =
-    fromList
-      [ ( obtainCommonConstraints (useEra @era) $ toScriptIndex (convert useEra) rdmrptr
-        , bimap fromAlonzoScriptExecutionError (second fromAlonzoExUnits) exunitsOrFailure
-        )
-      | (rdmrptr, exunitsOrFailure) <- toList exmap
-      ]
-
-  fromAlonzoScriptExecutionError
-    :: L.AlonzoEraScript (LedgerEra era)
-    => L.TransactionScriptFailure (LedgerEra era)
-    -> ScriptExecutionError
-  fromAlonzoScriptExecutionError =
-    \case
-      L.UnknownTxIn txin -> ScriptErrorMissingTxIn txin'
-       where
-        txin' = fromShelleyTxIn txin
-      L.InvalidTxIn txin -> ScriptErrorTxInWithoutDatum txin'
-       where
-        txin' = fromShelleyTxIn txin
-      L.MissingDatum dh -> ScriptErrorWrongDatum (ScriptDataHash dh)
-      L.ValidationFailure execUnits evalErr logs scriptWithContext ->
-        ScriptErrorEvaluationFailed $ DebugPlutusFailure evalErr scriptWithContext execUnits logs
-      L.IncompatibleBudget _ -> ScriptErrorExecutionUnitsOverflow
-      L.RedeemerPointsToUnknownScriptHash rdmrPtr ->
-        ScriptErrorRedeemerPointsToUnknownScriptHash
-          $ obtainCommonConstraints (useEra @era)
-          $ toScriptIndex (convert useEra) rdmrPtr
-      -- This should not occur while using cardano-cli because we zip together
-      -- the Plutus script and the use site (txin, certificate etc). Therefore
-      -- the redeemer pointer will always point to a Plutus script.
-      L.MissingScript indexOfScriptWitnessedItem resolveable ->
-        let scriptWitnessedItemIndex = obtainCommonConstraints (useEra @era) $ toScriptIndex (convert useEra) indexOfScriptWitnessedItem
-         in ScriptErrorMissingScript
-              scriptWitnessedItemIndex
-              $ obtainCommonConstraints (useEra @era)
-              $ ResolvablePointers (convert useEra)
-              $ Map.map extractScriptBytesAndLanguage resolveable
-      L.NoCostModelInLedgerState l -> ScriptErrorMissingCostModel l
-      L.ContextError e ->
-        obtainCommonConstraints (useEra @era) $ ScriptErrorTranslationError e
-
--- | Evaluate top-level redeemers with the sub-transaction information required
--- by Dijkstra guards. The ledger evaluator currently supplies an empty map of
--- sub-transaction TxInfoResults; use mkStAnnTx to prepare those results from the
--- transaction, UTxO, protocol parameters and time information instead.
---
--- Construct each top-level script context separately so a missing script, cost
--- model or translation failure is reported for its own redeemer. Iterating the
--- redeemer map also preserves errors for pointers that do not identify a script.
-evaluateDijkstraTransactionExecutionUnits
-  :: SystemStart
-  -> LedgerEpochInfo
-  -> L.PParams L.DijkstraEra
-  -> L.UTxO L.DijkstraEra
-  -> L.Tx L.TopTx L.DijkstraEra
-  -> Map ScriptWitnessIndex (Either ScriptExecutionError (EvalTxExecutionUnitsLog, ExecutionUnits))
-evaluateDijkstraTransactionExecutionUnits systemstart (LedgerEpochInfo epochInfo) pp utxo tx =
-  fromList
-    [ ( toScriptIndex (convert DijkstraEra) pointer
-      , makeContext pointer redeemer >>= evaluatePlutusScriptExecutionUnits maxBudget
-      )
-    | (pointer, (redeemer, _)) <- Map.toList $ L.unRedeemers (tx ^. L.witsTxL . L.rdmrsTxWitsL)
-    ]
- where
-  -- Allow each script to run up to the protocol limit while measuring its actual
-  -- execution cost, rather than using its current declared budget.
-  maxBudget = pp ^. L.ppMaxTxExUnitsL
-  -- Annotate the transaction and its sub-transactions using the supplied ledger
-  -- data. The empty cache starts script resolution without previously cached scripts.
-  txWithScriptContexts = L.mkStAnnTx @L.DijkstraEra epochInfo systemstart pp utxo mempty tx
-  -- Use those annotations to assemble the shared top-level transaction information,
-  -- including the sub-transaction TxInfoResults that Dijkstra guards can inspect.
-  ledgerTxInfo = makeDijkstraLedgerTxInfo systemstart (LedgerEpochInfo epochInfo) pp utxo txWithScriptContexts
-  -- Partially apply the context builder so every redeemer shares the script lookups
-  -- and transaction information. The loop above supplies each pointer and redeemer,
-  -- then evaluates its script if context construction succeeds; otherwise it records
-  -- the context error at that redeemer's index.
-  makeContext = makeDijkstraRedeemerContext pp txWithScriptContexts ledgerTxInfo
-
--- | Construct a top-level redeemer's context, reporting script resolution, cost
--- model and translation failures for that redeemer. Partial application shares
--- the script lookups and transaction information across all redeemers.
-makeDijkstraRedeemerContext
-  :: L.PParams L.DijkstraEra
-  -> Dijkstra.DijkstraStAnnTx L.TopTx L.DijkstraEra
-  -> L.LedgerTxInfo L.TopTx L.DijkstraEra
-  -> L.PlutusPurpose L.AsIx L.DijkstraEra
-  -- ^ Redeemer pointer: the script purpose and its index in the top-level transaction.
-  -> L.Data L.DijkstraEra
-  -- ^ Redeemer data supplied to the script identified by the pointer.
-  -> Either ScriptExecutionError Plutus.PlutusWithContext
-makeDijkstraRedeemerContext pp txWithScriptContexts ledgerTxInfo pointer redeemer = do
-  -- Step 1: Find what this redeemer is for (spending, guarding, etc.). Convert
-  -- its pointer to an API index for errors, and reject pointers with no purpose.
-  let index = toScriptIndex (convert DijkstraEra) pointer
-  (purpose, maybeScript, _) <-
-    Map.lookup pointer scriptsByPointer ?! ScriptErrorRedeemerPointsToUnknownScriptHash index
-  -- Step 2: Require the script for that purpose. A known purpose can still have
-  -- a missing script; include the available pointer information in that error.
-  script <- maybeScript ?! ScriptErrorMissingScript index resolvablePointers
-  -- Step 3: Read the script's Plutus language and prepare it to run under the
-  -- transaction's protocol version.
-  let language = plutusScriptLanguage script
-      runnable = L.mkSupportedPlutusRunnable (L.pvMajor $ pp ^. L.ppProtocolVersionL) script
-  -- Step 4: Find a valid cost model for that language, or report its absence.
-  costModel <-
-    Map.lookup language costModels ?! ScriptErrorMissingCostModel language
-  -- Step 5: Build the script's arguments and context from its purpose, redeemer
-  -- and transaction information. Convert translation errors to API errors.
-  -- Return the prepared context; the caller evaluates the script afterward.
-  first (ScriptErrorTranslationError @DijkstraEra) $
-    mkPlutusWithContext runnable purpose ledgerTxInfo txInfoResult redeemer maxBudget costModel
- where
-  -- Shared evaluation settings and transaction information used in steps 3-5.
-  maxBudget = pp ^. L.ppMaxTxExUnitsL
-  costModels = costModelsValid $ pp ^. L.ppCostModelsL
-  txInfoResult = L.mkTxInfoResult ledgerTxInfo
-  -- Available scripts and the purposes requiring them, taken from the annotation.
-  L.ScriptsProvided scriptsProvided = L.scriptsProvidedStAnnTx @L.DijkstraEra txWithScriptContexts
-  L.AlonzoScriptsNeeded scriptsNeeded = L.scriptsNeededStAnnTx @L.DijkstraEra txWithScriptContexts
-  -- Lookup for steps 1-2: redeemer pointer -> (purpose, optional script, script hash).
-  -- Keep entries whose script is missing so step 2 can report them explicitly.
-  scriptsByPointer =
-    Map.fromList
-      [ ( L.hoistPlutusPurpose toAsIx purpose
-        , (purpose, lookupPlutusScript scriptHash scriptsProvided, scriptHash)
-        )
-      | (purpose, scriptHash) <- scriptsNeeded
-      ]
-  -- Diagnostic version of the same lookup, used only for a missing-script error.
-  resolvablePointers =
-    ResolvablePointers (convert DijkstraEra) $
-      Map.map
-        ( \(purpose, script, scriptHash) -> extractScriptBytesAndLanguage (L.hoistPlutusPurpose toAsItem purpose, script, scriptHash)
-        )
-        scriptsByPointer
-
--- | Prepare the information used to construct top-level Plutus script contexts.
--- Include each sub-transaction's TxInfoResult so Dijkstra guards can inspect it,
--- and resolve the scripts used by the top-level transaction for context translation.
-makeDijkstraLedgerTxInfo
-  :: SystemStart
-  -> LedgerEpochInfo
-  -> L.PParams L.DijkstraEra
-  -> L.UTxO L.DijkstraEra
-  -> Dijkstra.DijkstraStAnnTx L.TopTx L.DijkstraEra
-  -> L.LedgerTxInfo L.TopTx L.DijkstraEra
-makeDijkstraLedgerTxInfo systemstart (LedgerEpochInfo epochInfo) pp utxo txWithScriptContexts =
-  L.LedgerTxInfo
-    { L.ltiProtVer = protVer
-    , L.ltiEpochInfo = epochInfo
-    , L.ltiSystemStart = systemstart
-    , L.ltiUTxO = utxo
-    , L.ltiTx = Dijkstra.dsattTx txWithScriptContexts
-    , L.ltiScriptsUsed = scriptsUsed
-    , L.ltiScriptHashesUsed = L.toScriptHashByPurpose scriptsUsed
-    , L.ltiLevelTxInfo =
-        L.LedgerTopTxInfo $
-          Map.fromList
-            [ (L.txIdTx (Dijkstra.dsastTx subTx), Dijkstra.dsastTxInfoResult subTx)
-            | subTx <- L.subTransactionsStAnnTx @L.DijkstraEra txWithScriptContexts
-            ]
-    }
- where
-  protVer = pp ^. L.ppProtocolVersionL
-  -- Start with an empty runnable-script cache; resolve scripts from the supplied
-  -- witnesses and reference inputs. The returned cache is not needed here.
-  (_, scriptsUsed) =
-    resolveNeededPlutusScriptsWithPurpose
-      protVer
-      (L.scriptsProvidedStAnnTx @L.DijkstraEra txWithScriptContexts)
-      (L.scriptsNeededStAnnTx @L.DijkstraEra txWithScriptContexts)
-      mempty
-
--- | Estimate execution units for a script whose ledger context is already prepared.
--- The maximum transaction budget is only an execution limit: evaluation fails if
--- the script exhausts it. On success, return the units actually consumed, not the
--- maximum budget. Use this limit instead of the script's declared budget, which
--- may be zero during construction. Return evaluation logs alongside the measured
--- units, and retain the logs and context when reporting an evaluation failure.
-evaluatePlutusScriptExecutionUnits
-  :: L.ExUnits
-  -- ^ Execution limit from the protocol parameters, not the estimated cost.
-  -> Plutus.PlutusWithContext
-  -> Either ScriptExecutionError (EvalTxExecutionUnitsLog, ExecutionUnits)
-evaluatePlutusScriptExecutionUnits maxBudget context =
-  let budgeted = context{Plutus.pwcExUnits = maxBudget}
-      (logs, result) = Plutus.evaluatePlutusWithContext PlutusApi.Verbose budgeted
-   in case result of
-        Left err ->
-          Left
-            $ ScriptErrorEvaluationFailed
-            $ DebugPlutusFailure err budgeted maxBudget logs
-        Right budget ->
-          case exBudgetToExUnits budget of
-            Nothing -> Left ScriptErrorExecutionUnitsOverflow
-            Just units -> Right (logs, fromAlonzoExUnits units)
+    evaluateLedgerTransactionExecutionUnits (convert $ useEra @era) systemstart epochInfo pp utxo tx
 
 -- | This is similar to 'makeTransactionBody' but with greater automation to
 -- calculate suitable values for several things.
