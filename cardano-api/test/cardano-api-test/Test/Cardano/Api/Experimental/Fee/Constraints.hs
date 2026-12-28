@@ -884,30 +884,47 @@ prop_unmatched_guard_redeemer_reported = H.withTests 10 $ H.property $ do
       Just (Left (Api.ScriptErrorRedeemerPointsToUnknownScriptHash index)) -> index === orphanIndex
       other -> H.annotateShow other >> H.failure
 
--- | Keep the reference input but remove its script. The same signed sub-transaction
--- can still balance when the top-level guard supplies the script directly.
+-- | A signed sub-transaction's guard script must be available somewhere in the batch.
+-- Check that balancing rejects a missing script, then accepts the same signed
+-- sub-transaction when the top-level transaction supplies that script directly.
 prop_sub_transaction_guard_requires_script_in_batch :: Property
 prop_sub_transaction_guard_requires_script_in_batch = H.withTests 10 $ H.property $ do
+  -- The signed sub-transaction identifies its guard script by hash. The script's
+  -- code is initially stored in a referenced UTxO output, not in its witnesses.
   example <-
     H.forAllWith (show . scriptInputs) $
       genScriptBalanceCase dijkstraTestParams ReferenceScript sufficientGuardBudget
   script <- H.evalEither alwaysSucceedsGuardScript
   let inputs = scriptInputs example
+      -- Change only the test's UTxO: clear the script code from the referenced
+      -- output, keeping the output itself, its address and its value. The signed
+      -- sub-transaction still references this output and requires the same hash.
       utxo =
         L.UTxO $
           Map.adjust
             (L.referenceScriptTxOutL .~ L.SNothing)
             (Api.toShelleyTxIn $ guardReferenceInput inputs)
             (L.unUTxO $ guardUTxO inputs)
+      -- All attempts below use this UTxO, where the reference script is absent.
       balance = autoBalanceTestTransaction (guardTestOutputAddress inputs) utxo
+  -- Neither validity flag permits a missing script. ScriptInvalid declares an
+  -- expected execution failure; the script's code is still needed to evaluate it.
   forM_ [Api.ScriptValid, Api.ScriptInvalid] $ \validity -> do
     H.annotateShow validity
     case balance (scriptTxContent example & Exp.setTxScriptValidity validity) of
       Left (Exp.TxBodyErrorScriptContexts errors) ->
         errors === (L.NoWitness (P.hashPlutusScriptInEra script) :| [])
       other -> H.annotateShow (fmap fst other) >> H.failure
+  -- Supply the same script directly through a new top-level guard. The reference
+  -- output still has no script, but the code is now available across the batch.
+  -- The top-level zero budget is a placeholder that auto-balancing replaces;
+  -- the signed sub-transaction already has its own sufficient, fixed budget.
   (_, guards) <- H.forAll $ genPlutusGuardsWithScriptWitnesses script (Api.ExecutionUnits 0 0)
+  -- Start from the original content, without the loop's validity-flag changes.
+  -- Balancing must now succeed using the script supplied at the top level.
   (Exp.UnsignedTx tx, _) <- H.evalEither $ balance (scriptTxContent example & Exp.setTxGuards guards)
+  -- Compare serialized bytes: its body, witnesses and signed budgets must remain
+  -- unchanged when the top-level transaction supplies the missing script.
   assertSignedSubTransactionBytesUnchanged example tx
 
 -- | Removing a sub-transaction input prevents construction of the top-level V4 script context.
