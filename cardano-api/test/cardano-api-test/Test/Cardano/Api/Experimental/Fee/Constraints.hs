@@ -86,6 +86,7 @@ import Test.Cardano.Api.Experimental.Fee.Gen.Guard
   , PlutusV4ReferenceScriptGuardTestInputs (..)
   , ScriptBalanceCase (..)
   , alwaysSucceedsGuardScript
+  , delayedUnitGuardScript
   , genFailingTopLevelGuardCase
   , genLegacyPoolRegistrationBalanceTestData
   , genLegacyTopLevelBalanceTestData
@@ -210,6 +211,9 @@ tests =
         , testProperty
             "a signed sub-transaction requires its guard script somewhere in the batch"
             prop_sub_transaction_guard_requires_script_in_batch
+        , testProperty
+            "a signed sub-transaction requires its native guard script somewhere in the batch"
+            prop_sub_transaction_requires_native_guard_script
         , testProperty
             "missing sub-transaction input fails guard evaluation"
             prop_missing_sub_transaction_input_prevents_guard_context
@@ -907,14 +911,20 @@ prop_sub_transaction_guard_requires_script_in_batch = H.withTests 10 $ H.propert
             (L.unUTxO $ guardUTxO inputs)
       -- All attempts below use this UTxO, where the reference script is absent.
       balance = autoBalanceTestTransaction (guardTestOutputAddress inputs) utxo
-  -- Neither validity flag permits a missing script. ScriptInvalid declares an
-  -- expected execution failure; the script's code is still needed to evaluate it.
-  forM_ [Api.ScriptValid, Api.ScriptInvalid] $ \validity -> do
-    H.annotateShow validity
-    case balance (scriptTxContent example & Exp.setTxScriptValidity validity) of
-      Left (Exp.TxBodyErrorScriptContexts errors) ->
-        errors === (L.NoWitness (P.hashPlutusScriptInEra script) :| [])
-      other -> H.annotateShow (fmap fst other) >> H.failure
+      checkMissingScript content =
+        forM_ [Api.ScriptValid, Api.ScriptInvalid] $ \validity -> do
+          H.annotateShow validity
+          case balance (content & Exp.setTxScriptValidity validity) of
+            Left (Exp.TxBodyErrorScriptContexts errors) ->
+              errors === (L.NoWitness (P.hashPlutusScriptInEra script) :| [])
+            other -> H.annotateShow (fmap fst other) >> H.failure
+  checkMissingScript (scriptTxContent example)
+  -- A different top-level guard needs the sub-transaction's context. Report
+  -- the missing hash before translating that context can fail.
+  otherScript <- H.evalEither delayedUnitGuardScript
+  (_, otherGuards) <-
+    H.forAll $ genPlutusGuardsWithScriptWitnesses otherScript (Api.ExecutionUnits 0 0)
+  checkMissingScript (scriptTxContent example & Exp.setTxGuards otherGuards)
   -- Supply the same script directly through a new top-level guard. The reference
   -- output still has no script, but the code is now available across the batch.
   -- The top-level zero budget is a placeholder that auto-balancing replaces;
@@ -926,6 +936,38 @@ prop_sub_transaction_guard_requires_script_in_batch = H.withTests 10 $ H.propert
   -- Compare serialized bytes: its body, witnesses and signed budgets must remain
   -- unchanged when the top-level transaction supplies the missing script.
   assertSignedSubTransactionBytesUnchanged example tx
+
+-- | A native guard has no redeemer. Its script can still be supplied by
+-- the top-level transaction after the sub-transaction has been signed.
+prop_sub_transaction_requires_native_guard_script :: Property
+prop_sub_transaction_requires_native_guard_script = H.withTests 10 $ H.property $ do
+  testData <-
+    H.forAllWith (show . balanceTestUTxO) $
+      genSubTransactionBalanceTestData
+        dijkstraTestParams
+        (TopLevelTxAmounts $ adaAmounts 20 10)
+        [SubTxAmounts $ adaAmounts 10 10]
+  (input, _) <- H.evalMaybe $ List.uncons (balanceTestSubTxInputs testData)
+  let native = Exp.SimpleScript $ Api.toDijkstraNativeScript $ Api.RequireAllOf []
+      scriptHash = Exp.hashSimpleScript native
+      credential = L.ScriptHashObj scriptHash
+  guards <- H.evalEither $ Exp.mkTxGuards [(credential, Nothing)]
+  signed <-
+    H.forAll
+      $ genSignedSubTransaction
+      $ Exp.defaultSubTxBodyContent
+        & Exp.setTxIns [(input, Exp.AnyKeyWitnessPlaceholder)]
+        & Exp.setTxGuards guards
+  let content = balanceTestTxBodyContent testData & Exp.setTxSignedSubTransactions [signed]
+      balance = autoBalanceTestTransaction (balanceTestAddress testData) (balanceTestUTxO testData)
+  case balance content of
+    Left (Exp.TxBodyErrorScriptContexts errors) -> errors === (L.NoWitness scriptHash :| [])
+    other -> H.annotateShow (fmap fst other) >> H.failure
+  topGuards <-
+    H.evalEither $ Exp.mkTxGuards [(credential, Just $ Exp.NativeGuardWitness $ Exp.SScript native)]
+  (Exp.UnsignedTx tx, _) <- H.evalEither $ balance (content & Exp.setTxGuards topGuards)
+  let subTxs = toList $ tx ^. L.bodyTxL . Dijkstra.subTransactionsTxBodyL
+  map (Api.serialiseToCBOR . Exp.SignedSubTx) subTxs === [Api.serialiseToCBOR signed]
 
 -- | Removing a sub-transaction input prevents construction of the top-level V4 script context.
 prop_missing_sub_transaction_input_prevents_guard_context :: Property
