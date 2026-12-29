@@ -17,6 +17,7 @@ module Test.Cardano.Api.Experimental.Fee.Gen.Guard
   ( PlutusV4ReferenceScriptGuardTestInputs (..)
   , genPlutusV4ReferenceScriptGuardTestInputs
   , alwaysSucceedsGuardScript
+  , delayedUnitGuardScript
   , genPlutusGuardsWithScriptWitnesses
   , genPlutusGuardsWithReferenceScripts
   , genLegacyWithdrawal
@@ -116,6 +117,14 @@ alwaysSucceedsGuardScript
 alwaysSucceedsGuardScript =
   P.deserialisePlutusScriptInEra @(Exp.LedgerEra Exp.DijkstraEra) @Plutus.PlutusV4 $
     Base16.decodeLenient "46450101002499"
+
+-- | Force a delayed unit value so this guard succeeds with a different script
+-- hash from 'alwaysSucceedsGuardScript'.
+delayedUnitGuardScript
+  :: Either CBOR.DecoderError (P.PlutusScriptInEra Plutus.PlutusV4 (Exp.LedgerEra Exp.DijkstraEra))
+delayedUnitGuardScript =
+  P.deserialisePlutusScriptInEra @(Exp.LedgerEra Exp.DijkstraEra) @Plutus.PlutusV4 $
+    Base16.decodeLenient "4746010100251499"
 
 -- | Generate a Plutus V4 script guard and return its redeemer for assertions.
 -- The 'Exp.PlutusGuardWitness' supplies the script through 'Exp.PScript'.

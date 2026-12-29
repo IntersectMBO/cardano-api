@@ -1,0 +1,5 @@
+project: cardano-api
+pr: 1456
+kind:
+  - bugfix
+description: Dijkstra auto-balancing now reports `NoWitness` with the missing script hash when no transaction in the batch supplies a native or Plutus script required by a signed sub-transaction.
