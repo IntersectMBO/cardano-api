@@ -80,7 +80,7 @@ import Cardano.Api.Value.Internal
 
 import Cardano.Ledger.Alonzo.Core qualified as Ledger
 import Cardano.Ledger.Alonzo.Plutus.Context qualified as L
-  ( CollectError
+  ( CollectError (NoWitness)
   , LedgerLevelTxInfo (..)
   , LedgerTxInfo (..)
   , mkSupportedPlutusRunnable
@@ -105,7 +105,9 @@ import Cardano.Ledger.Dijkstra ()
 import Cardano.Ledger.Dijkstra.Tx qualified as Dijkstra
 import Cardano.Ledger.Dijkstra.TxBody qualified as Dijkstra
 import Cardano.Ledger.Dijkstra.UTxO qualified as L
-  ( plutusLegacyModeStAnnTxG
+  ( getDijkstraScriptsNeeded
+  , getDijkstraScriptsProvided
+  , plutusLegacyModeStAnnTxG
   , subTransactionsStAnnTx
   )
 import Cardano.Ledger.Keys (asWitness)
@@ -1982,6 +1984,12 @@ makeTransactionBodyAutoBalance
               & modTxOuts
                 (<> [initialChangeTxOut])
           )
+    -- A top-level V4 guard needs every sub-transaction's context. Report a
+    -- missing script by hash before context translation can fail at the guard.
+    () <- case useEra @era of
+      ConwayEra -> pure ()
+      DijkstraEra -> checkSubTransactionScripts utxo txbody
+
     let exUnitsMapWithLogs =
           evaluateTransactionExecutionUnits
             systemstart
@@ -2125,6 +2133,24 @@ makeTransactionBodyAutoBalance
       return
         (txbody3, finalTxBodyContent)
 
+-- | Check that the batch supplies every script required by a signed
+-- sub-transaction, including native scripts, which have no redeemers.
+checkSubTransactionScripts
+  :: L.UTxO L.DijkstraEra
+  -> L.Tx L.TopTx L.DijkstraEra
+  -> Either (TxBodyErrorAutoBalance L.DijkstraEra) ()
+checkSubTransactionScripts utxo tx =
+  forM_ (NonEmpty.nonEmpty missingWitnesses) $ Left . TxBodyErrorScriptContexts
+ where
+  L.ScriptsProvided scriptsProvided = L.getDijkstraScriptsProvided utxo tx
+  missingWitnesses =
+    [ L.NoWitness scriptHash
+    | subTx <- toList (tx ^. L.bodyTxL . Dijkstra.subTransactionsTxBodyL)
+    , let L.AlonzoScriptsNeeded scriptsNeeded = L.getDijkstraScriptsNeeded utxo (subTx ^. L.bodyTxL)
+    , (_, scriptHash) <- scriptsNeeded
+    , Map.notMember scriptHash scriptsProvided
+    ]
+
 -- | Check sub-transactions after the top-level fee and outputs have been finalized.
 -- Enforce the combined execution-budget limit, the independent top-level balance
 -- required by legacy Plutus, and minimum ADA for sub-transaction outputs. Rebuild
@@ -2144,6 +2170,7 @@ validateDijkstraSubTransactions
 validateDijkstraSubTransactions systemstart (LedgerEpochInfo epochInfo) pp poolids stakeDelegDeposits utxo (UnsignedTx finalTx) =
   unless (null $ finalTx ^. L.bodyTxL . Dijkstra.subTransactionsTxBodyL) $ do
     let txWithScriptContexts = L.mkStAnnTx @L.DijkstraEra epochInfo systemstart pp utxo mempty finalTx
+        subTransactions = L.subTransactionsStAnnTx @L.DijkstraEra txWithScriptContexts
         totalUnits = L.getTotalExUnits finalTx
         maximumUnits = pp ^. L.ppMaxTxExUnitsL
         phase2Validity = finalTx ^. L.isPhase2ValidTxL
@@ -2172,7 +2199,7 @@ validateDijkstraSubTransactions systemstart (LedgerEpochInfo epochInfo) pp pooli
         unless (topLevelBalance == mempty)
           $ Left
           $ TxBodyErrorLegacyTopLevelBalance topLevelBalance
-    forM_ (L.subTransactionsStAnnTx @L.DijkstraEra txWithScriptContexts) $ \subTx ->
+    forM_ subTransactions $ \subTx ->
       first (uncurry TxBodyErrorMinUTxONotMet)
         $ mapM_ (checkMinUTxOValue pp . TxOut)
         $ toList (subTx ^. L.txStAnnTxG @L.DijkstraEra . L.bodyTxL . L.outputsTxBodyL)
@@ -2182,7 +2209,7 @@ validateDijkstraSubTransactions systemstart (LedgerEpochInfo epochInfo) pp pooli
             : [ ( SubTransaction $ fromShelleyTxId $ L.txIdTx (subTx ^. L.txStAnnTxG @L.DijkstraEra)
                 , L.plutusScriptsWithContextStAnnTx @L.DijkstraEra subTx
                 )
-              | subTx <- L.subTransactionsStAnnTx @L.DijkstraEra txWithScriptContexts
+              | subTx <- subTransactions
               ]
     contexts <-
       first TxBodyErrorScriptContexts
