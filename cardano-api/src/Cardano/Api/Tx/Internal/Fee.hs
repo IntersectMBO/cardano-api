@@ -50,7 +50,7 @@ module Cardano.Api.Tx.Internal.Fee
     -- ** Internal helpers
   , EvalTxExecutionUnitsLog
   , ResolvablePointers (..)
-  , extractScriptBytesAndLanguage
+  , evaluateLedgerTransactionExecutionUnits
   , substituteExecutionUnits
   , handleExUnitsErrors
   )
@@ -748,13 +748,25 @@ evaluateTransactionExecutionUnitsShelley sbe systemstart epochInfo (LedgerProtoc
   forEraInEon
     (convert sbe)
     Map.empty
-    ( \w ->
-        alonzoEraOnwardsConstraints w
-          $ fromLedgerScriptExUnitsMap w
-          $ L.evalTxExUnitsWithLogs pp tx (toLedgerUTxO sbe utxo) ledgerEpochInfo systemstart
-    )
+    (\w -> evaluateLedgerTransactionExecutionUnits w systemstart epochInfo pp (toLedgerUTxO sbe utxo) tx)
+
+-- | Evaluate top-level redeemers using the ledger transaction and UTxO directly.
+evaluateLedgerTransactionExecutionUnits
+  :: forall era
+   . AlonzoEraOnwards era
+  -> SystemStart
+  -> LedgerEpochInfo
+  -> L.PParams (ShelleyLedgerEra era)
+  -> L.UTxO (ShelleyLedgerEra era)
+  -> L.Tx L.TopTx (ShelleyLedgerEra era)
+  -> Map ScriptWitnessIndex (Either ScriptExecutionError (EvalTxExecutionUnitsLog, ExecutionUnits))
+evaluateLedgerTransactionExecutionUnits w systemstart (LedgerEpochInfo epochInfo) pp utxo tx =
+  alonzoEraOnwardsConstraints w
+    $ fromLedgerScriptExUnitsMap w
+    $ L.evalTxExUnitsWithLogs pp tx utxo epochInfo systemstart
  where
-  LedgerEpochInfo ledgerEpochInfo = epochInfo
+  sbe :: ShelleyBasedEra era
+  sbe = convert w
 
   fromLedgerScriptExUnitsMap
     :: Alonzo.AlonzoEraScript (ShelleyLedgerEra era)

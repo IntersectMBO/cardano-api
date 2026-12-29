@@ -143,7 +143,7 @@ library
     cardano-diffusion:{api, cardano-diffusion} ^>=2.0,
     cardano-keys ^>=11.1,
     cardano-ledger-allegra >=1.7,
-    cardano-ledger-alonzo >=1.18,
+    cardano-ledger-alonzo >=1.19,
     cardano-ledger-api ^>=1.17,
     cardano-ledger-babbage >=1.11,
     cardano-ledger-binary >=1.9.1,
