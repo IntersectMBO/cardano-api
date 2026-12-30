@@ -10,6 +10,7 @@
 {-# LANGUAGE ScopedTypeVariables #-}
 {-# LANGUAGE StandaloneDeriving #-}
 {-# LANGUAGE TupleSections #-}
+{-# LANGUAGE TypeApplications #-}
 {-# OPTIONS_GHC -Wno-deprecations #-}
 
 -- | Calculating fees.
@@ -50,7 +51,10 @@ module Cardano.Api.Tx.Internal.Fee
     -- ** Internal helpers
   , EvalTxExecutionUnitsLog
   , ResolvablePointers (..)
-  , extractScriptBytesAndLanguage
+  , evaluateLedgerTransactionExecutionUnits
+  , calculateMinLedgerTxFee
+  , nativeScriptKeyWitnessCount
+  , registeredPoolIds
   , substituteExecutionUnits
   , handleExUnitsErrors
   )
@@ -88,16 +92,18 @@ import Cardano.Ledger.Api qualified as L
 import Cardano.Ledger.Coin qualified as L
 import Cardano.Ledger.Conway.Governance qualified as L
 import Cardano.Ledger.Credential as Ledger (Credential, credKeyHashWitness)
+import Cardano.Ledger.Dijkstra.TxBody qualified as Dijkstra
 import Cardano.Ledger.Keys (asWitness)
 import Cardano.Ledger.Plutus.Language qualified as Plutus
+import Cardano.Ledger.State qualified as L (EraUTxO (..), ScriptsProvided (..))
 
 import Control.Monad (unless, when)
 import Data.Bifunctor (bimap, first, second)
 import Data.Bitraversable (bitraverse)
 import Data.ByteString.Short (ShortByteString)
-import Data.Default.Class (def)
 import Data.Function ((&))
 import Data.List (sortBy)
+import Data.List qualified as List
 import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
 import Data.Maybe
@@ -129,13 +135,16 @@ estimateOrCalculateBalancedTxBody
   :: HasCallStack
   => ShelleyBasedEra era
   -> FeeEstimationMode era
+  -- ^ If pool owners sign a Dijkstra update that changes only the BLS key, include them in
+  -- the witness count given here: the ledger does not require them, so the fee does not cover them.
   -> L.PParams (ShelleyLedgerEra era)
   -> TxBodyContent BuildTx era
-  -> Set PoolId
+  -> L.PState (ShelleyLedgerEra era)
+  -- ^ Current and pending parameters for pools registered or updated by the transaction.
   -> Map StakeCredential L.Coin
   -> AddressInEra era
   -> Either (AutoBalanceError era) (BalancedTxBody era)
-estimateOrCalculateBalancedTxBody era feeEstMode pparams txBodyContent poolids stakeDelegDeposits changeAddr =
+estimateOrCalculateBalancedTxBody era feeEstMode pparams txBodyContent poolState stakeDelegDeposits changeAddr =
   case feeEstMode of
     CalculateWithSpendableUTxO utxo systemstart ledgerEpochInfo mOverride ->
       first AutoBalanceCalculationError $
@@ -144,7 +153,7 @@ estimateOrCalculateBalancedTxBody era feeEstMode pparams txBodyContent poolids s
           systemstart
           ledgerEpochInfo
           (LedgerProtocolParameters pparams)
-          poolids
+          poolState
           stakeDelegDeposits
           utxo
           txBodyContent
@@ -166,7 +175,7 @@ estimateOrCalculateBalancedTxBody era feeEstMode pparams txBodyContent poolids s
                   w
                   txBodyContent
                   pparams
-                  poolids
+                  (registeredPoolIds poolState)
                   stakeDelegDeposits
                   exUnitsMap
                   totalPotentialCollateral
@@ -456,15 +465,119 @@ calculateMinTxFee
   => ShelleyBasedEra era
   -> Ledger.PParams (ShelleyLedgerEra era)
   -> UTxO era
+  -> L.PState (ShelleyLedgerEra era)
+  -- ^ Current and pending pool parameters used to determine which owners must sign.
+  -- A Dijkstra BLS-only update needs no owner signatures. Add any made anyway to the count below.
   -> TxBody era
   -> Word
-  -- ^ The number of Shelley key witnesses
+  -- ^ Key witnesses to charge on top of those 'L.calcMinFeeTx' already counts from the
+  -- transaction, UTxO and pool state, such as native script signatures.
   -> L.Coin
-calculateMinTxFee sbe pp utxo txbody keywitcount =
+calculateMinTxFee sbe pp utxo poolState txbody keywitcount =
   shelleyBasedEraConstraints sbe $
     case makeSignedTransaction' (toCardanoEra sbe) [] txbody of
       ShelleyTx _ tx ->
-        L.calcMinFeeTx (toLedgerUTxO sbe utxo) pp def tx (fromIntegral keywitcount)
+        calculateMinLedgerTxFee sbe (toLedgerUTxO sbe utxo) pp poolState tx (fromIntegral keywitcount)
+
+-- | Minimum fee of a ledger transaction, counting the key witnesses the ledger requires.
+-- In a phase-2 valid Dijkstra transaction, top-level witnesses are checked against the
+-- pool state after the pool registrations of the sub-transactions.
+-- A phase-2 invalid Dijkstra transaction needs no owner signatures, but may still be charged for
+-- them.
+calculateMinLedgerTxFee
+  :: forall era
+   . ShelleyBasedEra era
+  -- ^ Era of the transaction.
+  -> L.UTxO (ShelleyLedgerEra era)
+  -- ^ Outputs spent or referenced by the transaction.
+  -> L.PParams (ShelleyLedgerEra era)
+  -- ^ Protocol parameters.
+  -> L.PState (ShelleyLedgerEra era)
+  -- ^ Current and pending pool parameters before the transaction.
+  -> L.Tx L.TopTx (ShelleyLedgerEra era)
+  -- ^ Transaction to price.
+  -> Int
+  -- ^ Key witnesses added to those the ledger counts.
+  -> L.Coin
+calculateMinLedgerTxFee sbe utxo pp poolState tx extraWitnesses =
+  shelleyBasedEraConstraints sbe $
+    L.calcMinFeeTx utxo pp witnessPoolState tx extraWitnesses
+ where
+  -- Dijkstra checks top-level witnesses after applying valid sub-transactions.
+  -- Deposit calculations still use the original pool state.
+  witnessPoolState :: L.PState (ShelleyLedgerEra era)
+  witnessPoolState = case sbe of
+    ShelleyBasedEraShelley -> poolState
+    ShelleyBasedEraAllegra -> poolState
+    ShelleyBasedEraMary -> poolState
+    ShelleyBasedEraAlonzo -> poolState
+    ShelleyBasedEraBabbage -> poolState
+    ShelleyBasedEraConway -> poolState
+    ShelleyBasedEraDijkstra
+      | tx ^. L.isPhase2ValidTxL == L.Phase2Valid ->
+          List.foldl'
+            registerPool
+            poolState
+            [ params
+            | subTx <- toList $ tx ^. L.bodyTxL . Dijkstra.subTransactionsTxBodyL
+            , L.RegPoolTxCert params <- toList $ subTx ^. L.bodyTxL . L.certsTxBodyL
+            ]
+      | otherwise -> poolState
+
+  -- As the ledger's POOL rule: a new pool enters 'psStakePools', an update waits in
+  -- 'psFutureStakePoolParams'. Dijkstra compares a top-level update with the latest of these
+  -- to decide if owners must sign.
+  registerPool :: L.PState ledgerEra -> L.StakePoolParams ledgerEra -> L.PState ledgerEra
+  registerPool state params
+    | Map.member poolId (L.psStakePools state) =
+        state{L.psFutureStakePoolParams = Map.insert poolId params (L.psFutureStakePoolParams state)}
+    | otherwise =
+        state{L.psStakePools = Map.insert poolId (stakePoolStateForBalancing params) (L.psStakePools state)}
+   where
+    poolId = L.sppId params
+
+-- | The most signatures that the native scripts of a transaction can need, for every purpose
+-- and including reference scripts. The ledger cannot derive them from the transaction.
+nativeScriptKeyWitnessCount
+  :: forall era
+   . ShelleyBasedEra era
+  -> L.UTxO (ShelleyLedgerEra era)
+  -- ^ Outputs spent or referenced by the transaction.
+  -> L.Tx L.TopTx (ShelleyLedgerEra era)
+  -- ^ Transaction that needs the scripts.
+  -> Word
+nativeScriptKeyWitnessCount sbe utxo tx =
+  shelleyBasedEraConstraints sbe $
+    let
+      L.ScriptsProvided provided = L.getScriptsProvided utxo tx
+      needed =
+        L.getScriptsHashesNeeded @(ShelleyLedgerEra era) $ L.getScriptsNeeded utxo (tx ^. L.bodyTxL)
+     in
+      fromIntegral @Int $
+        sum
+          [ maxWitnessesInSimpleScript script
+          | ledgerScript <- Map.elems $ Map.restrictKeys provided needed
+          , ScriptInEra _ (SimpleScript script) <- [fromShelleyBasedScript sbe ledgerScript]
+          ]
+
+-- This is a rough conservative estimate of the maximum number of witnesses
+-- needed for a simple script to be satisfied. It is conservative because it
+-- assumes that each key hash only appears once, and it assumes the worst
+-- scenario. A more accurate estimate for the maximum could be computed by
+-- keeping track of the possible combinations of key hashes that have
+-- potentially already been counted, but that would increase complexity a lot,
+-- and it would still be a conservative estimate.
+maxWitnessesInSimpleScript :: SimpleScript -> Int
+maxWitnessesInSimpleScript = \case
+  RequireSignature _ -> 1
+  RequireTimeBefore _ -> 0
+  RequireTimeAfter _ -> 0
+  RequireAllOf simpleScripts -> sum $ map maxWitnessesInSimpleScript simpleScripts
+  RequireAnyOf simpleScripts -> maximum $ 0 : map maxWitnessesInSimpleScript simpleScripts
+  RequireMOf n simpleScripts -> sum $ take n $ sortBy (comparing Down) (map maxWitnessesInSimpleScript simpleScripts)
+  -- Count the key witness directly identified by the guard credential.
+  -- Any signer requirements inside a referenced script are not inferred here.
+  RequireGuard cred -> maybe 0 (const 1) (credKeyHashWitness cred)
 
 -- | Provide an approximate count of the key witnesses (i.e. signatures)
 -- required for a transaction.
@@ -485,8 +598,8 @@ calculateMinTxFee sbe pp utxo txbody keywitcount =
 -- * Counting inputs and collateral inputs on top of the deduplicated set rather than
 --   against it, because their key hashes are only known from the UTxO. The result stays
 --   an upper bound: the number of inputs is at least the number of input key hashes
---   missing from that set. Use 'calculateMinTxFee' with a 'UTxO' in hand for an exact
---   count.
+--   missing from that set. Use 'calculateMinTxFee' with the 'UTxO' and current
+--   pool state for a more accurate fee.
 --
 -- * Counting one witness per genesis key of a pre-Conway update proposal, on top of
 --   the deduplicated set, because the actual signers are the genesis delegate keys,
@@ -534,9 +647,8 @@ estimateTransactionKeyWitnessCount
         Set.fromList $
           mapMaybe (\(StakeAddress _ credential, _, _) -> credKeyHashWitness credential) withdrawals
 
-    -- The certificate itself decides who must sign, mirroring ledger's
-    -- 'getVKeyWitnessTxCert': a pool registration certificate additionally
-    -- requires every owner to sign, not just the operator.
+    -- For pool registrations, 'getVKeyWitnessTxCert' identifies the operator.
+    -- Count the owners separately.
     certificateKeyHashes :: Set (L.KeyHash L.Witness)
     certificateKeyHashes = case txCertificates of
       TxCertificatesNone -> mempty
@@ -547,7 +659,7 @@ estimateTransactionKeyWitnessCount
             | (Exp.Certificate certificate, _) <- toList credWits
             ]
 
-    -- Every owner of a pool registration certificate must also sign.
+    -- Without pool state, conservatively count all owners even for BLS-only updates.
     ownerKeyHashes :: L.EraTxCert ledgerera => L.TxCert ledgerera -> Set (L.KeyHash L.Witness)
     ownerKeyHashes certificate = case certificate of
       L.RegPoolTxCert poolParams -> Set.map asWitness (L.sppOwners poolParams)
@@ -567,24 +679,6 @@ estimateTransactionKeyWitnessCount
     estimateTxInWitnesses (_, BuildTxWith (ScriptWitness _ (SimpleScriptWitness _ (SScript simpleScript)))) = maxWitnessesInSimpleScript simpleScript
     estimateTxInWitnesses (_, BuildTxWith (ScriptWitness _ (SimpleScriptWitness _ (SReferenceScript _)))) = 0
     estimateTxInWitnesses (_, BuildTxWith (ScriptWitness _ (PlutusScriptWitness{}))) = 0
-
-    -- This is a rough conservative estimate of the maximum number of witnesses
-    -- needed for a simple script to be satisfied. It is conservative because it
-    -- assumes that each key hash only appears once, and it assumes the worst
-    -- scenario. A more accurate estimate for the maximum could be computed by
-    -- keeping track of the possible combinations of key hashes that have
-    -- potentially already been counted, but that would increase complexity a lot,
-    -- and it would still be a conservative estimate.
-    maxWitnessesInSimpleScript :: SimpleScript -> Int
-    maxWitnessesInSimpleScript (RequireSignature _) = 1
-    maxWitnessesInSimpleScript (RequireTimeBefore _) = 0
-    maxWitnessesInSimpleScript (RequireTimeAfter _) = 0
-    maxWitnessesInSimpleScript (RequireAllOf simpleScripts) = sum $ map maxWitnessesInSimpleScript simpleScripts
-    maxWitnessesInSimpleScript (RequireAnyOf simpleScripts) = maximum $ map maxWitnessesInSimpleScript simpleScripts
-    maxWitnessesInSimpleScript (RequireMOf n simpleScripts) = sum $ take n $ sortBy (comparing Down) (map maxWitnessesInSimpleScript simpleScripts)
-    -- Count the key witness directly identified by the guard credential.
-    -- Any signer requirements inside a referenced script are not inferred here.
-    maxWitnessesInSimpleScript (RequireGuard cred) = maybe 0 (const 1) (credKeyHashWitness cred)
 
     -- Mirrors ledger's 'Cardano.Ledger.Conway.UTxO.voterWitnesses': a committee or
     -- DRep voter needs a VKey witness only when its credential is key-based.
@@ -748,13 +842,25 @@ evaluateTransactionExecutionUnitsShelley sbe systemstart epochInfo (LedgerProtoc
   forEraInEon
     (convert sbe)
     Map.empty
-    ( \w ->
-        alonzoEraOnwardsConstraints w
-          $ fromLedgerScriptExUnitsMap w
-          $ L.evalTxExUnitsWithLogs pp tx (toLedgerUTxO sbe utxo) ledgerEpochInfo systemstart
-    )
+    (\w -> evaluateLedgerTransactionExecutionUnits w systemstart epochInfo pp (toLedgerUTxO sbe utxo) tx)
+
+-- | Evaluate top-level redeemers using the ledger transaction and UTxO directly.
+evaluateLedgerTransactionExecutionUnits
+  :: forall era
+   . AlonzoEraOnwards era
+  -> SystemStart
+  -> LedgerEpochInfo
+  -> L.PParams (ShelleyLedgerEra era)
+  -> L.UTxO (ShelleyLedgerEra era)
+  -> L.Tx L.TopTx (ShelleyLedgerEra era)
+  -> Map ScriptWitnessIndex (Either ScriptExecutionError (EvalTxExecutionUnitsLog, ExecutionUnits))
+evaluateLedgerTransactionExecutionUnits w systemstart (LedgerEpochInfo epochInfo) pp utxo tx =
+  alonzoEraOnwardsConstraints w
+    $ fromLedgerScriptExUnitsMap w
+    $ L.evalTxExUnitsWithLogs pp tx utxo epochInfo systemstart
  where
-  LedgerEpochInfo ledgerEpochInfo = epochInfo
+  sbe :: ShelleyBasedEra era
+  sbe = convert w
 
   fromLedgerScriptExUnitsMap
     :: Alonzo.AlonzoEraScript (ShelleyLedgerEra era)
@@ -862,6 +968,13 @@ evaluateTransactionBalance sbe pp poolids stakeDelegDeposits utxo (ShelleyTxBody
     :: Ledger.Credential Ledger.Staking -> Maybe L.Coin
   lookupDelegDeposit stakeCred =
     Map.lookup (fromShelleyStakeCredential stakeCred) stakeDelegDeposits
+
+-- | IDs of the registered pools, whose re-registration needs no new deposit.
+registeredPoolIds
+  :: L.PState era
+  -- ^ Current pool state.
+  -> Set PoolId
+registeredPoolIds = Set.map StakePoolKeyHash . Map.keysSet . L.psStakePools
 
 -- ----------------------------------------------------------------------------
 -- Automated transaction building
@@ -1049,9 +1162,10 @@ makeTransactionBodyAutoBalance
   -> SystemStart
   -> LedgerEpochInfo
   -> LedgerProtocolParameters era
-  -> Set PoolId
-  -- ^ The set of registered stake pools, being
-  --   unregistered in this transaction.
+  -> L.PState (ShelleyLedgerEra era)
+  -- ^ Current and pending parameters for pools registered or updated by the transaction.
+  -- Owners of a Dijkstra BLS-only update are not charged. If they sign anyway, count them in the
+  -- key witness override, which replaces cardano-api's estimate and adds to the ledger's count.
   -> Map StakeCredential L.Coin
   -- ^ The map of all deposits for stake credentials that are being
   --   unregistered in this transaction
@@ -1068,7 +1182,7 @@ makeTransactionBodyAutoBalance
   systemstart
   history
   lpp@(LedgerProtocolParameters pp)
-  poolids
+  poolState
   stakeDelegDeposits
   utxo
   txbodycontent
@@ -1090,8 +1204,9 @@ makeTransactionBodyAutoBalance
       -- 4. balance the transaction and update tx change output
 
       txbodyForChange <- first TxBodyError $ createTransactionBody sbe txbodycontent
-      let initialChangeTxOutValue =
-            evaluateTransactionBalance sbe pp poolids stakeDelegDeposits utxo txbodyForChange
+      let poolIds = registeredPoolIds poolState
+          initialChangeTxOutValue =
+            evaluateTransactionBalance sbe pp poolIds stakeDelegDeposits utxo txbodyForChange
           initialChangeTxOut =
             TxOut
               changeaddr
@@ -1160,11 +1275,18 @@ makeTransactionBodyAutoBalance
       -- NB: This has the potential to over estimate the fees because estimateTransactionKeyWitnessCount
       -- makes the conservative assumption that all inputs are from distinct
       -- addresses.
-      let nkeys =
+      -- 'calcMinFeeTx' already counts certificate signers (the ledger's 'getWitsVKeyNeeded'), so
+      -- drop certificates from this estimate, which is added on top, or they are paid twice.
+      -- 'max', not a sum: the estimate already counts some native script signatures.
+      let ShelleyTx _ ledgerTx1 = makeSignedTransaction' era [] txbody1
+          nkeys =
             fromMaybe
-              (estimateTransactionKeyWitnessCount txbodycontent1)
+              ( max
+                  (estimateTransactionKeyWitnessCount (setTxCertificates TxCertificatesNone txbodycontent1))
+                  (nativeScriptKeyWitnessCount sbe (toLedgerUTxO sbe utxo) ledgerTx1)
+              )
               mnkeys
-          fee = calculateMinTxFee sbe pp utxo txbody1 nkeys
+          fee = calculateMinTxFee sbe pp utxo poolState txbody1 nkeys
       (retColl, reqCol) <-
         forEraInEon
           (convert sbe)
@@ -1202,7 +1324,7 @@ makeTransactionBodyAutoBalance
               , txReturnCollateral = retColl
               , txTotalCollateral = reqCol
               }
-      let balance = evaluateTransactionBalance sbe pp poolids stakeDelegDeposits utxo txbody2
+      let balance = evaluateTransactionBalance sbe pp poolIds stakeDelegDeposits utxo txbody2
           balanceTxOut = TxOut changeaddr balance TxOutDatumNone ReferenceScriptNone
       first (uncurry TxBodyErrorMinUTxONotMet)
         . mapM_ (checkMinUTxOValue sbe pp)

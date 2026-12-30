@@ -23,6 +23,7 @@ import Cardano.Slotting.Time qualified as Slotting
 import Control.Monad (forM_, void)
 import Data.ByteString qualified as BS
 import Data.ByteString.Base16 qualified as Base16
+import Data.Default (def)
 import Data.Map.Strict qualified as Map
 import Data.Set qualified as Set
 import Data.Text qualified as Text
@@ -81,7 +82,7 @@ prop_conway_missing_collateral = H.propertyOnce $ do
           systemStart
           epochInfo
           params
-          mempty
+          def
           mempty
           mempty
           body
@@ -157,7 +158,7 @@ prop_duplicate_inputs_missing_collateral era = Exp.obtainCommonConstraints era $
         systemStart
         epochInfo
         params
-        mempty
+        def
         mempty
         mempty
         body
@@ -220,7 +221,7 @@ prop_dijkstra_missing_collateral = H.property $ do
               systemStart
               epochInfo
               dijkstraParams
-              mempty
+              def
               mempty
               mempty
               body
@@ -282,7 +283,7 @@ prop_dijkstra_collateral_supplied = H.property $ do
             systemStart
             epochInfo
             dijkstraParams
-            mempty
+            def
             mempty
             utxo
             body

@@ -60,6 +60,7 @@ import Cardano.Ledger.Plutus.Evaluate qualified as Plutus
 import Cardano.Ledger.Tools qualified as L (setMinFeeTx)
 
 import Control.Monad (forM_)
+import Data.Default (def)
 import Data.List qualified as List
 import Data.List.NonEmpty (NonEmpty (..))
 import Data.Map.Strict qualified as Map
@@ -207,6 +208,9 @@ tests =
         [ testProperty
             "top-level guard evaluates with sub-transactions"
             prop_top_level_guard_evaluates_with_sub_transactions
+        , testProperty
+            "failing top-level guard reports its declared budget"
+            prop_failing_top_level_guard_reports_declared_budget
         , testProperty "unmatched guard redeemer is reported" prop_unmatched_guard_redeemer_reported
         , testProperty
             "a signed sub-transaction requires its guard script somewhere in the batch"
@@ -535,7 +539,7 @@ prop_recursive_balancing_retains_sub_transaction_reference_fees = H.withTests 10
           tx
           utxo
           params
-          mempty
+          def
           mempty
           0
   balanced@(Exp.UnsignedTx tx) <- H.evalEither $ recalculate unsigned
@@ -595,7 +599,7 @@ prop_sub_transaction_reference_fee_encoding_boundary = H.withTests 10 $ H.proper
         unsigned
         utxo
         params
-        mempty
+        def
         mempty
         0
   assertFee result
@@ -864,6 +868,28 @@ prop_top_level_guard_evaluates_with_sub_transactions = H.withTests 10 $ H.proper
     (Exp.UnsignedTx tx, _) <- H.evalEither $ balanceScriptCase dijkstraTestParams example
     let inputs = scriptInputs example
     assertTopLevelGuardEvaluates inputs tx
+
+-- | A failed estimate should tell callers both what the redeemer declared and
+-- how much memory and CPU the evaluator allowed. The old Dijkstra evaluator
+-- reported the protocol maximum in both fields when a batch had sub-transactions.
+prop_failing_top_level_guard_reports_declared_budget :: Property
+prop_failing_top_level_guard_reports_declared_budget = H.withTests 10 $ H.property $ do
+  -- 'sufficientGuardBudget' applies only to the signed sub-transaction.
+  -- The top-level guard declares zero units and always fails, so we can
+  -- inspect the failure even when the evaluator gives it a larger budget.
+  example <-
+    H.forAllWith (show . scriptInputs) $
+      genFailingTopLevelGuardCase dijkstraTestParams sufficientGuardBudget
+  Exp.UnsignedTx tx <- H.evalEither $ Exp.makeUnsignedTx Exp.DijkstraEra (scriptTxContent example)
+  let report = evaluateGuards (guardUTxO $ scriptInputs example) tx
+  case Map.toList report of
+    [(Api.ScriptWitnessIndexGuarding 0, Left (Api.ScriptErrorEvaluationFailed details))] -> do
+      -- The error preserves the budget in the top-level redeemer.
+      Api.dpfExecutionUnits details === L.ExUnits 0 0
+      -- To estimate the cost of a script that declares zero units,
+      -- evalTxExUnitsWithLogs lets it run up to the transaction maximum.
+      Plutus.pwcExUnits (Api.dpfScriptWithContext details) === dijkstraTestParams ^. L.ppMaxTxExUnitsL
+    other -> H.annotateShow other >> H.failure
 
 -- | An extra redeemer at index 42 reports that exact unmatched index.
 prop_unmatched_guard_redeemer_reported :: Property

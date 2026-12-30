@@ -1,0 +1,6 @@
+project: cardano-rpc
+pr: 1448
+kind:
+  - documentation
+description: |
+  The Haskell quickstart now passes an empty pool state (`def`) to the transaction balancer, because its payment transaction registers no pools.
