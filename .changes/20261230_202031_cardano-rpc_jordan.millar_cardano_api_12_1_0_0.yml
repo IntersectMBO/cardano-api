@@ -1,0 +1,5 @@
+description: Build cardano-rpc with cardano-api 12.1.
+kind:
+- maintenance
+pr: 1458
+project: cardano-rpc
