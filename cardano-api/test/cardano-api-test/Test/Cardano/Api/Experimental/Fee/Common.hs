@@ -71,7 +71,7 @@ autoBalanceWithParams params address utxo txBodyContent =
     testSystemStart
     testEpochInfo
     params
-    mempty
+    def
     mempty
     utxo
     (txBodyContent & Exp.setTxProtocolParams params)

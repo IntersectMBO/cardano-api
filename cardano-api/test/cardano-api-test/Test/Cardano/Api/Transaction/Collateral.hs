@@ -89,7 +89,7 @@ prop_make_transaction_body_autobalance_multi_asset_collateral = H.propertyOnce $
         testSystemStart
         epochInfo
         pparams
-        mempty
+        def
         mempty
         utxos
         content
@@ -306,7 +306,7 @@ prop_make_transaction_body_autobalance_fails_on_collateral_without_plutus = H.pr
     testSystemStart
     epochInfo
     pparams
-    mempty
+    def
     mempty
     utxos
     content
@@ -446,7 +446,7 @@ prop_make_transaction_body_autobalance_return_collateral_with_tokens_below_min_u
     testSystemStart
     epochInfo
     pparams
-    mempty
+    def
     mempty
     utxos
     content
@@ -526,7 +526,7 @@ prop_make_transaction_body_autobalance_folds_dust_into_total_collateral = H.prop
         testSystemStart
         epochInfo
         pparams
-        mempty
+        def
         mempty
         utxos
         content
