@@ -1,0 +1,3 @@
+Unsupported feature for the node-to-client protocol version.
+This query is supported in [NodeToClientV_24], but the node negotiated NodeToClientV_23.
+Later node versions support later protocol versions (but development protocol versions are not enabled in the node by default).

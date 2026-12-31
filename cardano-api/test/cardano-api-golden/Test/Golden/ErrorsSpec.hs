@@ -26,6 +26,7 @@ module Test.Golden.ErrorsSpec
   , test_TxBodyErrorAutoBalance
   , test_TxMetadataJsonError
   , test_TxMetadataRangeError
+  , test_UnsupportedNtcVersionError
   )
 where
 
@@ -486,6 +487,17 @@ test_TxMetadataRangeError =
     [ TxMetadataTextTooLong 0
     , TxMetadataBytesTooLong 0
     , TxMetadataNumberOutOfRange 0
+    ]
+
+test_UnsupportedNtcVersionError :: TestTree
+test_UnsupportedNtcVersionError =
+  testAllErrorMessages_
+    "Cardano.Api.Network.IPC.Internal.Version"
+    "UnsupportedNtcVersionError"
+    [
+      ( "UnsupportedNtcVersionError"
+      , UnsupportedNtcVersionError NodeToClientV_23 [NodeToClientV_24]
+      )
     ]
 
 goldenFilesPath :: FilePath
