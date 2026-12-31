@@ -1,5 +1,29 @@
 # Changelog for cardano-api
 
+## 12.1.0.0 -- 2026-12-31
+
+- When a top-level script fails in a Dijkstra transaction with sub-transactions, the experimental `evaluateTransactionExecutionUnits` now reports the redeemer's declared budget in `dpfExecutionUnits` instead of the protocol limit, as it already did for other transactions.
+  (bugfix, refactoring)
+  [PR 1457](https://github.com/intersectmbo/cardano-api/pull/1457)
+
+- Dijkstra auto-balancing now reports `NoWitness` with the missing script hash when no transaction in the batch supplies a native or Plutus script required by a signed sub-transaction.
+  (bugfix)
+  [PR 1456](https://github.com/intersectmbo/cardano-api/pull/1456)
+
+- Both transaction auto-balancers counted certificate key witnesses twice, so fees were too high: for example, a Conway pool registration with two owners was overcharged by 13,332 lovelace with mainnet fee parameters. In Dijkstra, a pool update that changes only the BLS key also no longer pays for owner signatures, because the ledger does not require them. If the owners sign such an update anyway, include them in the key witness count you pass, or the fee may be too low.
+
+  Both auto-balancers now also charge for the signatures of native scripts used for minting, certificates, withdrawals and votes, and of native scripts given as reference scripts. Without them, a transaction could get a fee below the ledger minimum: for example, a key input plus a two-signature mint was 4,444 lovelace short on Conway. The fee can be too high when one key fills two roles. If more people sign than a script needs, pass a key witness count that includes every native script signature, or the fee may be too low.
+
+  `queryStateForBalancedTx` now returns the pool state (`PState`) as its fifth result, instead of the set of registered pool ids. It covers only the pools that the given certificates register or update. Pass the query all certificates of the transaction, including those of signed sub-transactions (`getAllTxCertificates`). Give that pool state to `constructBalancedTx`, `makeTransactionBodyAutoBalance` and `estimateOrCalculateBalancedTxBody`, and to the experimental `makeTransactionBodyAutoBalance` and `calcMinFeeRecursive`, in place of `Set PoolId`. `calculateMinTxFee` also takes it, as a new argument after the UTxO.
+
+  If the certificates contain no pool registration, pass `def` as the pool state. `QueryConvenienceError` has a new constructor, `QcePoolStateDecodeError`, so exhaustive matches need a new case.
+  (breaking, bugfix)
+  [PR 1448](https://github.com/intersectmbo/cardano-api/pull/1448)
+
+- Fix a crash when estimating key witnesses for empty or nested empty `RequireAnyOf` scripts in the stable and experimental APIs.
+  (bugfix)
+  [PR 1428](https://github.com/intersectmbo/cardano-api/pull/1428)
+
 ## 12.0.0.0 -- 2026-12-24
 
 - Build against `cardano-ledger-core` 1.26, `cardano-ledger-shelley` 1.22, `cardano-ledger-babbage` 1.17 and `cardano-ledger-dijkstra` 0.7, which no longer keep decoded inline datums in the UTxO. `EraUTxO` gains `resetUTxOCache`.
