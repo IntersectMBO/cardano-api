@@ -12,14 +12,13 @@ module Cardano.Rpc.Server.Internal.UtxoRpc.Type.Certificate
   )
 where
 
-import Cardano.Api.Address
 import Cardano.Api.Era
 import Cardano.Api.Ledger qualified as L
-import Cardano.Api.Serialise.Raw
 import Cardano.Rpc.Proto.Api.UtxoRpc.Query qualified as U5c
 import Cardano.Rpc.Proto.Api.UtxoRpc.Query qualified as UtxoRpc
 import Cardano.Rpc.Server.Internal.Orphans ()
 
+import Cardano.Ledger.Address qualified as L (serialiseAccountAddress)
 import Cardano.Ledger.BaseTypes qualified as L
 import Cardano.Ledger.Binary qualified as L (ipv4ToBytes, ipv6ToBytes)
 import Cardano.Ledger.Coin qualified as L (DeltaCoin (..))
@@ -256,7 +255,7 @@ stakePoolParamsToUtxoRpcPoolRegistration poolParams =
     & U5c.pledge .~ inject (L.sppPledge poolParams)
     & U5c.cost .~ inject (L.sppCost poolParams)
     & U5c.margin .~ inject (L.unboundRational (L.sppMargin poolParams))
-    & U5c.rewardAccount .~ serialiseToRawBytes (fromShelleyStakeAddr (L.sppAccountAddress poolParams))
+    & U5c.rewardAccount .~ L.serialiseAccountAddress (L.sppAccountAddress poolParams)
     & U5c.poolOwners .~ map keyHashToBytes (toList (L.sppOwners poolParams))
     & U5c.relays .~ map stakePoolRelayToUtxoRpcRelay (toList (L.sppRelays poolParams))
     & U5c.maybe'poolMetadata

@@ -15,7 +15,6 @@ module Cardano.Rpc.Server.Internal.UtxoRpc.Type.Tx
   )
 where
 
-import Cardano.Api.Address
 import Cardano.Api.Block
 import Cardano.Api.Era
 import Cardano.Api.Experimental
@@ -24,9 +23,6 @@ import Cardano.Api.Experimental
   )
 import Cardano.Api.Ledger qualified as L
 import Cardano.Api.Plutus
-import Cardano.Api.Serialise.Raw
-import Cardano.Api.Tx
-import Cardano.Api.Value
 import Cardano.Rpc.Proto.Api.UtxoRpc.Query qualified as U5c
 import Cardano.Rpc.Proto.Api.UtxoRpc.Query qualified as UtxoRpc
 import Cardano.Rpc.Server.Internal.Orphans ()
@@ -39,7 +35,7 @@ import Cardano.Rpc.Server.Internal.UtxoRpc.Type.PlutusData (scriptDataToUtxoRpcP
 import Cardano.Rpc.Server.Internal.UtxoRpc.Type.Script (ledgerScriptToUtxoRpcScript)
 import Cardano.Rpc.Server.Internal.UtxoRpc.Type.TxEval (mkProtoRedeemer)
 import Cardano.Rpc.Server.Internal.UtxoRpc.Type.TxOutput
-  ( policyAssetsToUtxoRpcMultiassets
+  ( multiAssetToUtxoRpcMultiassets
   , txOutToUtxoRpcTxOutput
   )
 
@@ -73,8 +69,7 @@ txToUtxoRpcTx
   => L.Tx L.TopTx (ShelleyLedgerEra era)
   -> Proto UtxoRpc.Tx
 txToUtxoRpcTx ledgerTx = anyEraTxConstraints sbe $ do
-  let convertTxOut = txOutToUtxoRpcTxOutput sbe . fromShelleyTxOut sbe
-      body = ledgerTx ^. L.bodyTxL
+  let body = ledgerTx ^. L.bodyTxL
       wits = ledgerTx ^. L.witsTxL
       -- reference inputs exist from Babbage onwards
       referenceInputs = maybe [] toList $ body ^. L.referenceInputsTxBodyG
@@ -85,13 +80,13 @@ txToUtxoRpcTx ledgerTx = anyEraTxConstraints sbe $ do
           & U5c.start .~ L.strictMaybe 0 unSlotNo lowerBound
           & U5c.ttl .~ L.strictMaybe 0 unSlotNo upperBound
       -- minting exists from Mary onwards
-      mint = maybe mempty multiAssetToPolicyAssets $ body ^. L.mintTxBodyG
+      mint = maybe [] multiAssetToUtxoRpcMultiassets $ body ^. L.mintTxBodyG
       -- the spending redeemer at index ix belongs to the input at position
       -- ix in the sorted input set
       inputs :: [Proto UtxoRpc.TxInput]
       inputs =
         zip [0 ..] (toList (body ^. L.inputsTxBodyL)) <&> \(ix, txIn) ->
-          txInToUtxoRpcTxInput (fromShelleyTxIn txIn)
+          txInToUtxoRpcTxInput txIn
             & U5c.maybe'redeemer .~ M.lookup (SpendingScript, ix) redeemersByIndex
       -- the withdrawal redeemer at index ix belongs to the withdrawal at
       -- position ix in the sorted withdrawal map
@@ -100,7 +95,7 @@ txToUtxoRpcTx ledgerTx = anyEraTxConstraints sbe $ do
         zip [0 ..] (M.toList (L.unWithdrawals (body ^. L.withdrawalsTxBodyL)))
           <&> \(ix, (rewardAccount, coin)) ->
             defMessage
-              & U5c.rewardAccount .~ serialiseToRawBytes (fromShelleyStakeAddr rewardAccount)
+              & U5c.rewardAccount .~ L.serialiseAccountAddress rewardAccount
               & U5c.coin .~ inject coin
               & U5c.maybe'redeemer
                 .~ M.lookup (WithdrawingScript, ix) redeemersByIndex
@@ -120,8 +115,8 @@ txToUtxoRpcTx ledgerTx = anyEraTxConstraints sbe $ do
         | otherwise =
             Just $
               defMessage
-                & U5c.collateral .~ map (txInToUtxoRpcTxInput . fromShelleyTxIn) collateralInputs
-                & U5c.maybe'collateralReturn .~ fmap convertTxOut collateralReturn
+                & U5c.collateral .~ map txInToUtxoRpcTxInput collateralInputs
+                & U5c.maybe'collateralReturn .~ fmap (txOutToUtxoRpcTxOutput sbe) collateralReturn
                 & U5c.maybe'totalCollateral .~ fmap inject totalCollateral
       -- a transaction marked invalid during phase-2 validation consumes its
       -- collateral instead of producing its outputs; before Alonzo every
@@ -152,7 +147,7 @@ txToUtxoRpcTx ledgerTx = anyEraTxConstraints sbe $ do
       plutusDatums :: [Proto UtxoRpc.PlutusData]
       plutusDatums =
         maybe [] (M.elems . L.unTxDats) (wits ^. L.datsTxWitsG) <&> \datum ->
-          scriptDataToUtxoRpcPlutusData . getScriptData $ fromAlonzoData datum
+          scriptDataToUtxoRpcPlutusData . fromPlutusData $ L.getPlutusData datum
       -- redeemers exist from Alonzo onwards; they are keyed by plutus
       -- script purpose and index so that spending, withdrawal and
       -- certificate redeemers can be attached to their inputs, withdrawals
@@ -164,8 +159,8 @@ txToUtxoRpcTx ledgerTx = anyEraTxConstraints sbe $ do
           [ ( scriptPurposeIndex
             , mkProtoRedeemer
                 scriptPurposeIndex
-                (fromAlonzoExUnits exUnits)
-                (Just (getScriptData (fromAlonzoData datum), L.originalBytes datum))
+                exUnits
+                (Just (fromPlutusData (L.getPlutusData datum), L.originalBytes datum))
             )
           | (purpose, (datum, exUnits)) <-
               maybe [] (M.toList . L.unRedeemers) $ wits ^. L.rdmrsTxWitsG
@@ -227,13 +222,13 @@ txToUtxoRpcTx ledgerTx = anyEraTxConstraints sbe $ do
         maybe [] (map (uncurry voterVotesToUtxoRpcVoterVotes) . M.toList . L.unVotingProcedures) $
           body ^. L.votingProceduresTxBodyG
   defMessage
-    & U5c.hash .~ serialiseToRawBytes (fromShelleyTxId (L.txIdTx ledgerTx))
+    & U5c.hash .~ L.hashToBytes (L.extractHash (L.unTxId (L.txIdTx ledgerTx)))
     & U5c.inputs .~ inputs
-    & U5c.outputs .~ map convertTxOut (toList (body ^. L.outputsTxBodyL))
-    & U5c.referenceInputs .~ map (txInToUtxoRpcTxInput . fromShelleyTxIn) referenceInputs
+    & U5c.outputs .~ map (txOutToUtxoRpcTxOutput sbe) (toList (body ^. L.outputsTxBodyL))
+    & U5c.referenceInputs .~ map txInToUtxoRpcTxInput referenceInputs
     & U5c.certificates .~ certificates
     & U5c.validity .~ validity
-    & U5c.mint .~ policyAssetsToUtxoRpcMultiassets mint
+    & U5c.mint .~ mint
     & U5c.withdrawals .~ withdrawals
     & U5c.maybe'collateral .~ collateral
     & U5c.witnesses .~ witnessSet
@@ -263,14 +258,14 @@ anyEraTxConstraints sbe k = case sbe of
   ShelleyBasedEraConway -> k
   ShelleyBasedEraDijkstra -> k
 
--- | Convert a 'TxIn' to the UTxO RPC 'UtxoRpc.TxInput' message.
+-- | Convert a ledger 'L.TxIn' to the UTxO RPC 'UtxoRpc.TxInput' message.
 -- Only the transaction hash and output index are populated:
 -- resolving @as_output@ requires a UTxO lookup, and the caller attaches the
 -- spending @redeemer@ where one exists.
-txInToUtxoRpcTxInput :: TxIn -> Proto UtxoRpc.TxInput
-txInToUtxoRpcTxInput (TxIn txId' (TxIx txIx)) =
+txInToUtxoRpcTxInput :: L.TxIn -> Proto UtxoRpc.TxInput
+txInToUtxoRpcTxInput (L.TxIn (L.TxId txIdHash) (L.TxIx txIx)) =
   defMessage
-    & U5c.txHash .~ serialiseToRawBytes txId'
+    & U5c.txHash .~ L.hashToBytes (L.extractHash txIdHash)
     & U5c.outputIndex .~ fromIntegral txIx
 
 -- | Convert a ledger metadatum to the UTxO RPC 'UtxoRpc.Metadatum' message.

@@ -17,7 +17,7 @@ import Cardano.Api.Serialise.Raw
 import Cardano.Api.Tx
 import Cardano.Rpc.Proto.Api.UtxoRpc.Query qualified as U5c
 
-import Cardano.Ledger.BaseTypes qualified as L (getVersion)
+import Cardano.Ledger.BaseTypes qualified as L (TxIx (..), getVersion)
 
 import RIO hiding (toList)
 
@@ -125,6 +125,13 @@ instance Inject TxIn (Proto U5c.TxoRef) where
   inject (TxIn txId' (TxIx txIx)) =
     defMessage
       & U5c.hash .~ serialiseToRawBytes txId'
+      & U5c.index .~ fromIntegral txIx
+
+-- | Note that conversion is not total in the other direction
+instance Inject L.TxIn (Proto U5c.TxoRef) where
+  inject (L.TxIn (L.TxId txIdHash) (L.TxIx txIx)) =
+    defMessage
+      & U5c.hash .~ L.hashToBytes (L.extractHash txIdHash)
       & U5c.index .~ fromIntegral txIx
 
 instance Message a => Default (Proto a) where

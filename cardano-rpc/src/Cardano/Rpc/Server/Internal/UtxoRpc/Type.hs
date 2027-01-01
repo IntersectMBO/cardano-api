@@ -13,8 +13,6 @@ module Cardano.Rpc.Server.Internal.UtxoRpc.Type
   , utxoToUtxoFields
   , txInTxOutToUtxoFields
   , utxoFill
-  , utxoToUtxoRpcAnyUtxoData
-  , txInTxOutToAnyUtxoData
   , anyUtxoDataUtxoRpcToUtxo
   , metadatumToUtxoRpcMetadatum
   , txOutToUtxoRpcTxOutput
@@ -23,7 +21,6 @@ module Cardano.Rpc.Server.Internal.UtxoRpc.Type
   , txoRefUtxoRpcToTxIn
   , utxoRpcTxOutputToTxOut
   , protocolParamsToUtxoRpcPParams
-  , simpleScriptToUtxoRpcNativeScript
   , utxoRpcBigIntToInteger
   , utxoRpcRationalNumberToRational
   , mkChainPointMsg
@@ -44,7 +41,6 @@ import Cardano.Rpc.Server.Internal.UtxoRpc.Type.Genesis
 import Cardano.Rpc.Server.Internal.UtxoRpc.Type.PlutusData
 import Cardano.Rpc.Server.Internal.UtxoRpc.Type.ProtocolParameters
 import Cardano.Rpc.Server.Internal.UtxoRpc.Type.Rational
-import Cardano.Rpc.Server.Internal.UtxoRpc.Type.Script
 import Cardano.Rpc.Server.Internal.UtxoRpc.Type.Tx
 import Cardano.Rpc.Server.Internal.UtxoRpc.Type.TxEval
 import Cardano.Rpc.Server.Internal.UtxoRpc.Type.TxOutput

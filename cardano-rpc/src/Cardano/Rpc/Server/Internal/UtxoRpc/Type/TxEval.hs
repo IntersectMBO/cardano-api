@@ -46,7 +46,7 @@ mkProtoTxEval fee evalMap redeemerLookup = do
           & U5c.steps .~ fromIntegral totalSteps
           & U5c.memory .~ fromIntegral totalMemory
       protoRedeemers =
-        [ mkProtoRedeemer (scriptWitnessIndexToPlutusScriptPurpose witness) units $
+        [ mkProtoRedeemer (scriptWitnessIndexToPlutusScriptPurpose witness) (toAlonzoExUnits units) $
             M.lookup witness redeemerLookup
         | (witness, (_, units)) <- toList successes
         ]
@@ -76,20 +76,16 @@ mkProtoTxEval fee evalMap redeemerLookup = do
 mkProtoRedeemer
   :: (PlutusScriptPurpose, Word32)
   -- ^ Redeemer purpose and index
-  -> ExecutionUnits
+  -> L.ExUnits
   -- ^ Execution units consumed
   -> Maybe (ScriptData, ByteString)
   -- ^ Plutus data payload and its CBOR bytes
   -> Proto UtxoRpc.Redeemer
 mkProtoRedeemer (purpose, idx) exUnits redeemerDatum = do
-  let protoExUnits =
-        defMessage
-          & U5c.steps .~ fromIntegral (executionSteps exUnits)
-          & U5c.memory .~ fromIntegral (executionMemory exUnits)
   defMessage
     & U5c.purpose .~ plutusScriptPurposeToRedeemerPurpose purpose
     & U5c.index .~ idx
-    & U5c.exUnits .~ protoExUnits
+    & U5c.exUnits .~ inject exUnits
     & U5c.maybe'payload .~ fmap (scriptDataToUtxoRpcPlutusData . fst) redeemerDatum
     & U5c.originalCbor .~ maybe mempty snd redeemerDatum
 

@@ -3,6 +3,7 @@
 {-# LANGUAGE LambdaCase #-}
 {-# LANGUAGE ScopedTypeVariables #-}
 {-# LANGUAGE TypeApplications #-}
+{-# LANGUAGE TypeOperators #-}
 
 module Test.Cardano.Rpc.FetchBlockTx where
 
@@ -30,10 +31,13 @@ import Cardano.Rpc.Server.Internal.UtxoRpc.Type.Certificate (txCertToUtxoRpcCert
 
 import Cardano.Ledger.Api qualified as L
 import Cardano.Ledger.BaseTypes qualified as L
-import Cardano.Ledger.Hashes qualified as L (hashAnnotated)
+import Cardano.Ledger.Hashes qualified as L (ScriptHash (..), hashAnnotated)
+import Cardano.Ledger.Mary.Value qualified as L (AssetName (..))
 
 import RIO hiding (toList)
 
+import Data.ByteString qualified as BS
+import Data.ByteString.Short qualified as SBS
 import Data.Map.Strict qualified as M
 import Data.ProtoLens (decodeMessage, encodeMessage)
 import GHC.IsList (fromList, toList)
@@ -107,6 +111,11 @@ txToUtxoRpcTxProjections sbe = H.withTests 40 . H.property $ anyEraTxConstraints
     === map
       (\o -> (expectedAddress o, inject $ o ^. L.coinTxOutL))
       ledgerOutputs
+
+  H.note_ "Outputs roundtrip back to the ledger outputs"
+  forM_ (zip protoOutputs ledgerOutputs) $ \(protoOutput, ledgerOutput) -> do
+    roundTripped <- utxoRpcTxOutputToTxOut sbe protoOutput
+    roundTripped === ledgerOutput
 
   H.note_ "Certificates route to the expected oneof arms"
   let checkCertificateArms
@@ -260,10 +269,6 @@ txToUtxoRpcTxProjections sbe = H.withTests 40 . H.property $ anyEraTxConstraints
         ( isJust . L.strictMaybeToMaybe $ body ^. L.collateralReturnTxBodyL
         , isJust . L.strictMaybeToMaybe $ body ^. L.totalCollateralTxBodyL
         )
-      H.note_ "Outputs roundtrip back to the ledger outputs"
-      forM_ (zip protoOutputs ledgerOutputs) $ \(protoOutput, ledgerOutput) -> do
-        roundTripped <- utxoRpcTxOutputToTxOut @ConwayEra protoOutput
-        roundTripped === fromShelleyTxOut sbe ledgerOutput
     ShelleyBasedEraDijkstra -> pure ()
 
 -- | One projection property per Shelley-based era, from the 'Bounded'
@@ -273,6 +278,79 @@ test_tx_to_utxorpc_tx_projections =
   [ testPropertyNamed (show sbe) (fromString (show sbe)) $ txToUtxoRpcTxProjections sbe
   | AnyShelleyBasedEra sbe <- [minBound .. maxBound]
   ]
+
+-- | Zero quantities, an all-zero policy and an empty policy, injected into one
+-- output and the mint field. The compact output value drops them before the
+-- conversion; the mint conversion leaves out the zero quantities but keeps every
+-- policy. Asset names of different lengths pin the byte order of the names.
+multiAssetZeroQuantities
+  :: forall era
+   . (L.MaryEraTxBody (ShelleyLedgerEra era), L.Value (ShelleyLedgerEra era) ~ L.MaryValue)
+  => ShelleyBasedEra era
+  -> Property
+multiAssetZeroQuantities sbe = H.withTests 5 . H.property $ anyEraTxConstraints sbe $ do
+  ShelleyTx _ ledgerTx <- forAll $ genTx sbe
+  address <- forAll $ genAddressInEra sbe
+  [policyA, policyB, policyC] <- forM [1, 2, 3] $ \byte ->
+    L.PolicyID . L.ScriptHash <$> H.nothingFail (L.hashFromBytes $ BS.replicate 28 byte)
+  let assetName = L.AssetName . SBS.toShort
+      nonZeroAssets = [(assetName "", 3), (assetName "aa", 5), (assetName "bb", 7)]
+      multiAssetMap =
+        fromList
+          [ (policyA, fromList $ (assetName "b", 0) : nonZeroAssets)
+          , (policyB, fromList [(assetName "x", 0)])
+          , (policyC, mempty)
+          ]
+      txOut =
+        L.mkBasicTxOut (toShelleyAddr address) (L.MaryValue (L.Coin 2000000) (L.MultiAsset multiAssetMap))
+      modifiedLedgerTx =
+        ledgerTx
+          & L.bodyTxL . L.outputsTxBodyL .~ fromList [txOut]
+          & L.bodyTxL . L.mintTxBodyL .~ L.MultiAsset multiAssetMap
+      protoTx :: Proto U5c.Tx
+      protoTx = txToUtxoRpcTx modifiedLedgerTx
+      L.MaryValue _ (L.MultiAsset storedOutputMap) = txOut ^. L.valueTxOutL
+      L.MultiAsset storedMintMap = modifiedLedgerTx ^. L.bodyTxL . L.mintTxBodyL
+      policyIdBytes (L.PolicyID (L.ScriptHash policyHash)) = L.hashToBytes policyHash
+      expectedAssets = [("", inject @Integer 3), ("aa", inject @Integer 5), ("bb", inject @Integer 7)]
+      projectMultiassets :: [Proto U5c.Multiasset] -> [(ByteString, [(ByteString, Proto U5c.BigInt)])]
+      projectMultiassets =
+        map $ \multiasset ->
+          ( multiasset ^. U5c.policyId
+          , map (\asset -> (asset ^. U5c.name, asset ^. U5c.quantity)) (multiasset ^. U5c.assets)
+          )
+
+  H.note_ "The compact output value drops the zero quantities and the empty policies"
+  storedOutputMap === fromList [(policyA, fromList nonZeroAssets)]
+  H.note_ "The mint field keeps the zero quantities and the empty policies"
+  storedMintMap === multiAssetMap
+
+  H.note_ "The output carries the non-zero assets of the one non-empty policy"
+  [protoOutput] <- H.noteShow $ protoTx ^. U5c.outputs
+  projectMultiassets (protoOutput ^. U5c.assets) === [(policyIdBytes policyA, expectedAssets)]
+  H.note_ "The mint leaves out the zero quantities and keeps every policy"
+  projectMultiassets (protoTx ^. U5c.mint)
+    === [ (policyIdBytes policyA, expectedAssets)
+        , (policyIdBytes policyB, [])
+        , (policyIdBytes policyC, [])
+        ]
+
+-- | One zero-quantity test per era with multi-assets.
+test_multi_asset_zero_quantities :: [TestTree]
+test_multi_asset_zero_quantities =
+  [ zeroQuantitiesTest ShelleyBasedEraMary
+  , zeroQuantitiesTest ShelleyBasedEraAlonzo
+  , zeroQuantitiesTest ShelleyBasedEraBabbage
+  , zeroQuantitiesTest ShelleyBasedEraConway
+  , zeroQuantitiesTest ShelleyBasedEraDijkstra
+  ]
+ where
+  zeroQuantitiesTest
+    :: (L.MaryEraTxBody (ShelleyLedgerEra era), L.Value (ShelleyLedgerEra era) ~ L.MaryValue)
+    => ShelleyBasedEra era
+    -> TestTree
+  zeroQuantitiesTest sbe =
+    testPropertyNamed (show sbe) (fromString (show sbe)) $ multiAssetZeroQuantities sbe
 
 -- | Positive content coverage for the optional era-gated fields at Conway.
 --

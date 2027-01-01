@@ -7,11 +7,8 @@ module Cardano.Rpc.Server.Internal.UtxoRpc.Type.Governance
   )
 where
 
-import Cardano.Api.Address
 import Cardano.Api.Era
 import Cardano.Api.Ledger qualified as L
-import Cardano.Api.Serialise.Raw
-import Cardano.Api.Tx
 import Cardano.Rpc.Proto.Api.UtxoRpc.Query qualified as U5c
 import Cardano.Rpc.Proto.Api.UtxoRpc.Query qualified as UtxoRpc
 import Cardano.Rpc.Server.Internal.Orphans ()
@@ -26,6 +23,7 @@ import Cardano.Rpc.Server.Internal.UtxoRpc.Type.ProtocolParameters
   ( pparamsUpdateToUtxoRpcPParams
   )
 
+import Cardano.Ledger.Address qualified as L (serialiseAccountAddress)
 import Cardano.Ledger.BaseTypes qualified as L
 import Cardano.Ledger.Conway.PParams qualified as L
 
@@ -44,7 +42,7 @@ proposalProcedureToUtxoRpcProposal
 proposalProcedureToUtxoRpcProposal proposal =
   defMessage
     & U5c.deposit .~ inject (L.pProcDeposit proposal)
-    & U5c.rewardAccount .~ serialiseToRawBytes (fromShelleyStakeAddr (L.pProcReturnAddr proposal))
+    & U5c.rewardAccount .~ L.serialiseAccountAddress (L.pProcReturnAddr proposal)
     & U5c.govAction .~ govActionToUtxoRpcGovernanceAction (L.pProcGovAction proposal)
     & U5c.anchor .~ anchorToUtxoRpcAnchor (L.pProcAnchor proposal)
 
@@ -118,7 +116,7 @@ govActionToUtxoRpcGovernanceAction = \case
                  .~ ( M.toList withdrawals <&> \(accountAddress, coin) ->
                         defMessage
                           & U5c.rewardAccount
-                            .~ serialiseToRawBytes (fromShelleyStakeAddr accountAddress)
+                            .~ L.serialiseAccountAddress accountAddress
                           & U5c.coin .~ inject coin
                     )
                & U5c.policyHash .~ L.strictMaybe mempty scriptHashToBytes guardrailsScriptHash
@@ -170,5 +168,5 @@ govPurposeIdToUtxoRpcGovernanceActionId =
 govActionIdToUtxoRpcGovernanceActionId :: L.GovActionId -> Proto UtxoRpc.GovernanceActionId
 govActionIdToUtxoRpcGovernanceActionId govActionId =
   defMessage
-    & U5c.transactionId .~ serialiseToRawBytes (fromShelleyTxId (L.gaidTxId govActionId))
+    & U5c.transactionId .~ L.hashToBytes (L.extractHash (L.unTxId (L.gaidTxId govActionId)))
     & U5c.governanceActionIndex .~ fromIntegral (L.unGovActionIx (L.gaidGovActionIx govActionId))

@@ -6,11 +6,8 @@
 {-# LANGUAGE TypeApplications #-}
 
 module Cardano.Rpc.Server.Internal.UtxoRpc.Type.Script
-  ( simpleScriptToUtxoRpcNativeScript
-  , utxoRpcNativeScriptToSimpleScript
-  , referenceScriptToUtxoRpcScript
-  , scriptToUtxoRpcScript
-  , utxoRpcScriptToReferenceScript
+  ( utxoRpcNativeScriptToLedger
+  , utxoRpcScriptToLedgerScript
   , ledgerScriptToUtxoRpcScript
   , ledgerNativeScriptToUtxoRpcNativeScript
   )
@@ -19,12 +16,10 @@ where
 import Cardano.Api.Block
 import Cardano.Api.Era
 import Cardano.Api.Error
-import Cardano.Api.Experimental.Era
-import Cardano.Api.HasTypeProxy
 import Cardano.Api.Ledger qualified as L
-import Cardano.Api.Plutus
-import Cardano.Api.Serialise.Cbor
-import Cardano.Api.Serialise.Raw
+import Cardano.Api.Monad.Error ((?!))
+import Cardano.Api.Plutus (removePlutusScriptDoubleEncoding)
+import Cardano.Api.Serialise.Raw (SerialiseAsRawBytesError (..))
 import Cardano.Rpc.Proto.Api.UtxoRpc.Query qualified as U5c
 import Cardano.Rpc.Proto.Api.UtxoRpc.Query qualified as UtxoRpc
 
@@ -32,10 +27,11 @@ import Cardano.Base.Bytes (byteArrayToByteString)
 import Cardano.Ledger.Allegra.Scripts qualified as L
 import Cardano.Ledger.Alonzo.Scripts qualified as L
   ( AlonzoScript (NativeScript, PlutusScript)
+  , mkBinaryPlutusScript
   , plutusScriptBinary
   )
 import Cardano.Ledger.Api qualified as L (ShelleyEra)
-import Cardano.Ledger.Core qualified as L (EraScript (NativeScript))
+import Cardano.Ledger.Core qualified as L (EraScript (..))
 import Cardano.Ledger.Dijkstra.Scripts qualified as L
 import Cardano.Ledger.Plutus.Language qualified as L (Language (..), PlutusBinary (..))
 import Cardano.Ledger.Shelley.Scripts qualified as L
@@ -43,106 +39,129 @@ import Cardano.Ledger.Shelley.Scripts qualified as L
 import RIO
 
 import Data.ProtoLens (defMessage)
+import GHC.IsList (fromList)
 import Network.GRPC.Spec
 
--- | TODO: remove together with the old-API TxOutput pipeline,
--- https://github.com/IntersectMBO/cardano-api/issues/1264
-simpleScriptToUtxoRpcNativeScript :: SimpleScript -> Proto UtxoRpc.NativeScript
-simpleScriptToUtxoRpcNativeScript = \case
-  RequireSignature paymentKeyHash ->
-    defMessage & U5c.scriptPubkeyHash .~ serialiseToRawBytes paymentKeyHash
-  RequireTimeBefore (SlotNo slotNo) ->
-    defMessage & U5c.invalidHereafter .~ slotNo
-  RequireTimeAfter (SlotNo slotNo) ->
-    defMessage & U5c.invalidBefore .~ slotNo
-  RequireAllOf scripts ->
-    defMessage & U5c.scriptAll . U5c.items .~ map simpleScriptToUtxoRpcNativeScript scripts
-  RequireAnyOf scripts ->
-    defMessage & U5c.scriptAny . U5c.items .~ map simpleScriptToUtxoRpcNativeScript scripts
-  RequireMOf k scripts -> do
-    let nScriptsOf =
-          defMessage
-            & U5c.k .~ fromIntegral k
-            & U5c.scripts .~ map simpleScriptToUtxoRpcNativeScript scripts
-    defMessage & U5c.scriptNOfK .~ nScriptsOf
-  RequireGuard _credential ->
-    -- UTxORPC has no guard variant yet; match the ledger-direct converter and
-    -- retain an empty message so script-list positions remain stable (#1263).
-    defMessage
-
-utxoRpcNativeScriptToSimpleScript
-  :: HasCallStack
-  => MonadThrow m
-  => Proto UtxoRpc.NativeScript
-  -> m SimpleScript
-utxoRpcNativeScriptToSimpleScript scriptRpc
-  | Just paymentKeyHash <- scriptRpc ^. U5c.maybe'scriptPubkeyHash =
-      RequireSignature <$> liftEitherError (deserialiseFromRawBytes asType paymentKeyHash)
-  | Just slotNo <- scriptRpc ^. U5c.maybe'invalidHereafter =
-      pure . RequireTimeBefore $ SlotNo slotNo
-  | Just slotNo <- scriptRpc ^. U5c.maybe'invalidBefore =
-      pure . RequireTimeAfter $ SlotNo slotNo
-  | Just scriptsRpc <- scriptRpc ^. U5c.maybe'scriptAll = do
-      fmap RequireAllOf
-        $ mapM utxoRpcNativeScriptToSimpleScript
-        $ scriptsRpc ^. U5c.items
-  | Just scriptsRpc <- scriptRpc ^. U5c.maybe'scriptAny = do
-      fmap RequireAnyOf
-        $ mapM utxoRpcNativeScriptToSimpleScript
-        $ scriptsRpc ^. U5c.items
-  | Just scriptsRpc <- scriptRpc ^. U5c.maybe'scriptNOfK = do
-      fmap (RequireMOf . fromIntegral $ scriptsRpc ^. U5c.k)
-        $ mapM utxoRpcNativeScriptToSimpleScript
-        $ scriptsRpc ^. U5c.scripts
-  | otherwise = throwM . stringException $ "Cannot decode UTxORPC NativeScript"
-
-referenceScriptToUtxoRpcScript :: ReferenceScript era -> Proto UtxoRpc.Script
-referenceScriptToUtxoRpcScript ReferenceScriptNone = defMessage
-referenceScriptToUtxoRpcScript (ReferenceScript _ (ScriptInAnyLang _ script)) =
-  scriptToUtxoRpcScript script
-
--- | Convert a script to the UTxO RPC 'UtxoRpc.Script' message, dispatching on
--- the script language to select the corresponding oneof field.
---
--- TODO: remove together with the old-API TxOutput pipeline,
--- https://github.com/IntersectMBO/cardano-api/issues/1264
-scriptToUtxoRpcScript :: Script lang -> Proto UtxoRpc.Script
-scriptToUtxoRpcScript = \case
-  SimpleScript ss ->
-    defMessage & U5c.native .~ simpleScriptToUtxoRpcNativeScript ss
-  PlutusScript PlutusScriptV1 ps ->
-    defMessage & U5c.plutusV1 .~ serialiseToRawBytes ps
-  PlutusScript PlutusScriptV2 ps ->
-    defMessage & U5c.plutusV2 .~ serialiseToRawBytes ps
-  PlutusScript PlutusScriptV3 ps ->
-    defMessage & U5c.plutusV3 .~ serialiseToRawBytes ps
-  PlutusScript PlutusScriptV4 ps ->
-    defMessage & U5c.plutusV4 .~ serialiseToRawBytes ps
-
-utxoRpcScriptToReferenceScript
+-- | Convert a UTxO RPC 'UtxoRpc.NativeScript' message to a ledger native script
+-- of the given era. Fails on a malformed key hash, on a message with no variant
+-- set, and on a time lock in the Shelley era, whose native scripts have none.
+utxoRpcNativeScriptToLedger
   :: forall era m
    . HasCallStack
   => MonadThrow m
-  => IsEra era
-  => Proto UtxoRpc.Script
-  -> m (ReferenceScript era)
-utxoRpcScriptToReferenceScript protoScript
-  | Just script <- protoScript ^. U5c.maybe'native =
-      ReferenceScript (convert $ useEra @era) . ScriptInAnyLang SimpleScriptLanguage . SimpleScript
-        <$> utxoRpcNativeScriptToSimpleScript script
-  | Just script <- protoScript ^. U5c.maybe'plutusV1 =
-      ReferenceScript (convert $ useEra @era) . ScriptInAnyLang (PlutusScriptLanguage PlutusScriptV1)
-        <$> liftEitherError (deserialiseFromCBOR asType script)
-  | Just script <- protoScript ^. U5c.maybe'plutusV2 =
-      ReferenceScript (convert $ useEra @era) . ScriptInAnyLang (PlutusScriptLanguage PlutusScriptV2)
-        <$> liftEitherError (deserialiseFromCBOR asType script)
-  | Just script <- protoScript ^. U5c.maybe'plutusV3 =
-      ReferenceScript (convert $ useEra @era) . ScriptInAnyLang (PlutusScriptLanguage PlutusScriptV3)
-        <$> liftEitherError (deserialiseFromCBOR asType script)
-  | Just script <- protoScript ^. U5c.maybe'plutusV4 =
-      ReferenceScript (convert $ useEra @era) . ScriptInAnyLang (PlutusScriptLanguage PlutusScriptV4)
-        <$> liftEitherError (deserialiseFromCBOR asType script)
-  | otherwise = pure ReferenceScriptNone
+  => ShelleyBasedEra era
+  -- ^ The era of the native script
+  -> Proto UtxoRpc.NativeScript
+  -- ^ The native script message
+  -> m (L.NativeScript (ShelleyLedgerEra era))
+utxoRpcNativeScriptToLedger sbe = case sbe of
+  ShelleyBasedEraShelley -> decodeNativeScript noTimeLock noTimeLock
+  ShelleyBasedEraAllegra -> allegraEraNativeScript
+  ShelleyBasedEraMary -> allegraEraNativeScript
+  ShelleyBasedEraAlonzo -> allegraEraNativeScript
+  ShelleyBasedEraBabbage -> allegraEraNativeScript
+  ShelleyBasedEraConway -> allegraEraNativeScript
+  ShelleyBasedEraDijkstra -> allegraEraNativeScript
+ where
+  allegraEraNativeScript
+    :: L.AllegraEraScript era'
+    => Proto UtxoRpc.NativeScript
+    -> m (L.NativeScript era')
+  allegraEraNativeScript =
+    decodeNativeScript (pure . L.RequireTimeExpire) (pure . L.RequireTimeStart)
+
+  noTimeLock :: SlotNo -> m a
+  noTimeLock _ =
+    throwM . stringException $
+      "Cannot decode UTxORPC NativeScript: " <> show sbe <> " has no time locks"
+
+-- | Decode a native script message, building its time locks with the given
+-- functions.
+decodeNativeScript
+  :: forall era m
+   . HasCallStack
+  => MonadThrow m
+  => L.ShelleyEraScript era
+  => (SlotNo -> m (L.NativeScript era))
+  -- ^ Builds the time lock of an @invalid_hereafter@ slot
+  -> (SlotNo -> m (L.NativeScript era))
+  -- ^ Builds the time lock of an @invalid_before@ slot
+  -> Proto UtxoRpc.NativeScript
+  -- ^ The native script message
+  -> m (L.NativeScript era)
+decodeNativeScript mkTimeExpire mkTimeStart = go
+ where
+  go :: Proto UtxoRpc.NativeScript -> m (L.NativeScript era)
+  go scriptRpc =
+    fromMaybe (throwM . stringException $ "Cannot decode UTxORPC NativeScript") $
+      (signature <$> scriptRpc ^. U5c.maybe'scriptPubkeyHash)
+        <|> (mkTimeExpire . SlotNo <$> scriptRpc ^. U5c.maybe'invalidHereafter)
+        <|> (mkTimeStart . SlotNo <$> scriptRpc ^. U5c.maybe'invalidBefore)
+        <|> (allOf <$> scriptRpc ^. U5c.maybe'scriptAll)
+        <|> (anyOf <$> scriptRpc ^. U5c.maybe'scriptAny)
+        <|> (nOfK <$> scriptRpc ^. U5c.maybe'scriptNOfK)
+
+  signature paymentKeyHash =
+    fmap (L.RequireSignature . L.KeyHash) . liftEitherError $
+      L.hashFromBytes paymentKeyHash
+        ?! SerialiseAsRawBytesError "Unable to deserialise Hash PaymentKey"
+
+  allOf scriptsRpc = L.RequireAllOf . fromList <$> mapM go (scriptsRpc ^. U5c.items)
+
+  anyOf scriptsRpc = L.RequireAnyOf . fromList <$> mapM go (scriptsRpc ^. U5c.items)
+
+  nOfK scriptsRpc =
+    L.RequireMOf (fromIntegral $ scriptsRpc ^. U5c.k) . fromList <$> mapM go (scriptsRpc ^. U5c.scripts)
+
+-- | Convert a UTxO RPC 'UtxoRpc.Script' message to a ledger script of the given
+-- era. The empty message carries no script and gives 'L.SNothing'. Plutus script
+-- bytes lose the outer layer of the old double CBOR encoding, if present. Fails
+-- on a malformed native script and on a Plutus language the era does not support.
+utxoRpcScriptToLedgerScript
+  :: forall era m
+   . HasCallStack
+  => MonadThrow m
+  => ShelleyBasedEra era
+  -- ^ The era of the script
+  -> Proto UtxoRpc.Script
+  -- ^ The script message
+  -> m (L.StrictMaybe (L.Script (ShelleyLedgerEra era)))
+utxoRpcScriptToLedgerScript sbe protoScript =
+  fromMaybe (pure L.SNothing) $
+    (nativeScript <$> protoScript ^. U5c.maybe'native)
+      <|> (fmap L.SJust . plutusScript L.PlutusV1 <$> protoScript ^. U5c.maybe'plutusV1)
+      <|> (fmap L.SJust . plutusScript L.PlutusV2 <$> protoScript ^. U5c.maybe'plutusV2)
+      <|> (fmap L.SJust . plutusScript L.PlutusV3 <$> protoScript ^. U5c.maybe'plutusV3)
+      <|> (fmap L.SJust . plutusScript L.PlutusV4 <$> protoScript ^. U5c.maybe'plutusV4)
+ where
+  nativeScript :: Proto UtxoRpc.NativeScript -> m (L.StrictMaybe (L.Script (ShelleyLedgerEra era)))
+  nativeScript script =
+    shelleyBasedEraConstraints sbe $
+      L.SJust . L.fromNativeScript <$> utxoRpcNativeScriptToLedger sbe script
+
+  plutusScript :: L.Language -> ByteString -> m (L.Script (ShelleyLedgerEra era))
+  plutusScript language bytes = case sbe of
+    ShelleyBasedEraShelley -> noPlutusScripts
+    ShelleyBasedEraAllegra -> noPlutusScripts
+    ShelleyBasedEraMary -> noPlutusScripts
+    ShelleyBasedEraAlonzo -> alonzoEraPlutusScript
+    ShelleyBasedEraBabbage -> alonzoEraPlutusScript
+    ShelleyBasedEraConway -> alonzoEraPlutusScript
+    ShelleyBasedEraDijkstra -> alonzoEraPlutusScript
+   where
+    binary = L.PlutusBinary . SBS.toShort . removePlutusScriptDoubleEncoding $ fromStrictBytes bytes
+
+    alonzoEraPlutusScript :: L.AlonzoEraScript era' => m (L.Script era')
+    alonzoEraPlutusScript =
+      either throwM (pure . L.fromPlutusScript) $
+        L.mkBinaryPlutusScript language binary
+          ?! stringException
+            ("Cannot decode UTxORPC Script: " <> show sbe <> " does not support " <> show language)
+
+    noPlutusScripts :: m a
+    noPlutusScripts =
+      throwM . stringException $
+        "Cannot decode UTxORPC Script: " <> show sbe <> " has no Plutus scripts"
 
 -- | Convert a ledger script to the UTxO RPC 'UtxoRpc.Script' message,
 -- dispatching native scripts to the 'UtxoRpc.NativeScript' oneof field and
